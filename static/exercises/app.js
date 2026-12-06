@@ -1,10 +1,11 @@
-import { EXERCISES, GROUPS, POSITIONS } from "./config.mjs?v=8";
-import { buildSteps } from "./guide.mjs?v=7";
+import { EXERCISES, GROUPS, POSITIONS } from "./config.mjs?v=9";
+import { buildSteps } from "./guide.mjs?v=9";
 import { createGuideAudio } from "./audio.mjs?v=7";
 import {
   STORAGE_KEY, FEEDBACK_LABELS, migrateStore, schedule, saveTraining,
   undoFeedback, resumeExercise, updateResistance, eligibleStreak, canReplaceFeedback, replaceFeedback,
-} from "./training.mjs?v=8";
+  enableExercise, pendingRecovery, recoveryAvailable, confirmRecovery, pauseExercise,
+} from "./training.mjs?v=9";
 
 const views = {
   home: document.getElementById("home-view"),
@@ -141,6 +142,8 @@ const PARAMETER_LABELS = {
 };
 
 function changeLabel(change) {
+  if (change.type === "enabled") return "已启用候选动作";
+  if (change.type === "manualPause") return "已暂停计划，保留当前等级与剂量";
   if (change.type === "paused") return "按反馈暂停";
   if (change.type === "resumed") return "已恢复计划";
   if (change.type === "resistanceReady") return "当前阻力下已达到计划训练量，可以确认更高阻力";
@@ -196,6 +199,8 @@ function exerciseRow(item) {
   const { exercise, dose, next, due } = item;
   const state = store.exercises[exercise.id];
   const isCurl = exercise.id === "band_curl";
+  const isMuscle = exercise.group === "muscle";
+  const recovery = pendingRecovery(store, exercise.id);
   const row = node("li", "plan-item");
   row.dataset.exercise = exercise.id;
   row.dataset.due = String(due);
@@ -206,31 +211,57 @@ function exerciseRow(item) {
   row.append(title, node("span", "plan-item__dose", exercise.chineseName));
   row.append(node("span", "plan-item__target", doseLabel(exercise, dose)));
   const status = [];
-  if (state.status === "paused") status.push("已暂停");
+  if (state.enabled === false) status.push("候选动作 · 尚未启用");
+  else if (state.status === "paused") status.push("已暂停");
   else if (state.status === "maintenance") status.push("维护");
   if (state.resistanceReady) status.push("可确认更高的弹力带阻力");
-  if (state.status !== "paused") {
-    if (isCurl && due) status.push("已加入今日训练");
+  if (state.enabled !== false && state.status !== "paused") {
+    if (recovery) status.push("等待确认上次训练后的肩部恢复");
+    else if (item.deferred) status.push("今日增肌名额已安排，保留本次训练并顺延");
+    else if (isMuscle && due) status.push("已加入今日训练");
     else if (!due) status.push(state.daysPerWeek < 7 ? `下次 ${formatScheduleDate(next)}` : "今天已记录");
     if (state.status !== "maintenance" || isCurl) {
       const goal = GROUPS[exercise.group].positiveTarget;
       status.push(`进阶进度 ${Math.min(eligibleStreak(store, exercise.id), goal)} / ${goal}`);
     }
   }
-  if (isCurl && state.resistanceNote) status.push(state.resistanceNote);
+  if (isMuscle && state.resistanceNote) status.push(state.resistanceNote);
   row.append(node("span", "plan-item__dose", status.join(" · ")));
   if (state.lastChange) {
     row.append(node("span", "plan-item__dose", `最近调整 · ${changeLabel(state.lastChange)}`));
   }
   const actions = node("div", "inline-actions");
-  if (due && !isCurl) {
+  if (due && !isMuscle) {
     actions.append(button("开始引导", () => startPlan(exercise.id)));
     actions.append(button("已完成", () => startPlan(exercise.id, true)));
   }
-  if (state.status === "paused") {
-    actions.append(button("恢复动作", () => act((nextStore, time) => resumeExercise(nextStore, exercise.id, time))));
-  } else if (isCurl) {
-    renderResistance(state, actions);
+  if (state.enabled === false) {
+    row.append(node("span", "plan-item__dose", "启用前需确认医疗评估允许新增抗阻训练，且现有 8 字形弹力带可安全固定、不会引起肩部不适。"));
+    actions.append(button("启用候选动作", () => {
+      if (!window.confirm("是否已确认医疗评估允许新增抗阻训练，且现有 8 字形弹力带可安全固定、固定时肩部无不适？未确认请取消。")) return;
+      act((nextStore, time) => enableExercise(nextStore, exercise.id, { medicalCleared: true, equipmentSafe: true }, time));
+    }));
+  } else {
+    if (recovery && recoveryAvailable(recovery, new Date())) {
+      row.append(node("span", "plan-item__dose", "上次下压训练后，次日肩部不适是否加重？确认后才安排下一次训练或进阶。"));
+      actions.append(button("恢复无加重", () => {
+        const readyToProgress = state.weeklySets === exercise.initial.weeklySets
+          && eligibleStreak(store, exercise.id) >= GROUPS[exercise.group].positiveTarget
+          ? window.confirm("下一步将从每侧 1 组增加至 2 组。你是否已适应当前训练量？取消可继续维持 L1。") : false;
+        act((nextStore, time) => confirmRecovery(nextStore, exercise.id, recovery.id, { outcome: "ok", readyToProgress }, time));
+      }));
+      actions.append(button("恢复有加重", () => act((nextStore, time) =>
+        confirmRecovery(nextStore, exercise.id, recovery.id, { outcome: "worse" }, time))));
+    }
+    if (state.status === "paused") {
+      actions.append(button("恢复动作", () => {
+        if (exercise.recoveryRequired && !window.confirm("已重新评估肩部情况，确认可以恢复此动作？")) return;
+        act((nextStore, time) => resumeExercise(nextStore, exercise.id, time));
+      }));
+    } else {
+      if (isCurl) renderResistance(state, actions);
+      if (isMuscle) actions.append(button("暂停计划", () => act((nextStore, time) => pauseExercise(nextStore, exercise.id, time))));
+    }
   }
   if (actions.childElementCount) row.append(actions);
   return row;
@@ -496,7 +527,8 @@ async function advanceToNextExercise(current, delay = 850) {
     current.saving = false;
     const item = current.plan[current.exerciseIndex];
     const next = refreshStore() && schedule(store, item.exercise, new Date());
-    if (!next?.due || next.dose.version !== item.dose.version) {
+    if (!next?.due || next.dose.version !== item.dose.version
+        || (item.exercise.group === "muscle" && next.dose.scheduledDay !== item.dose.scheduledDay)) {
       advanceToNextExercise(current);
       return;
     }
@@ -584,6 +616,8 @@ function renderHistory() {
         name, !exercise && "已归档", record.level && `L${record.level}`,
         record.prescribed_dose?.trial && "试做", doseLabel(exercise, record.prescribed_dose ?? {}),
         record.prescribed_dose?.resistanceNote, label,
+        exercise?.recoveryRequired && record.attempted && (record.recovery
+          ? `次日恢复${record.recovery.outcome === "ok" ? "无加重" : "有加重"}` : "次日恢复待确认"),
       ].filter(Boolean).join(" · ")));
       const actions = node("div", "inline-actions");
       if (exercise && !workout) {
@@ -784,14 +818,15 @@ window.addEventListener("storage", (event) => {
   if (event.key !== STORAGE_KEY || !refreshStore()) return;
   if (!store.voiceEnabled) guideAudio.disable();
   const active = workout?.plan[workout.exerciseIndex];
-  if (active && !workout.saving && !workout.correction && store.exercises[active.exercise.id].status === "paused") {
+  if (active && !workout.saving && !workout.correction && (store.exercises[active.exercise.id].status === "paused"
+      || (active.exercise.group === "muscle" && !schedule(store, active.exercise, new Date()).due))) {
     clearTimer();
     releaseWakeLock();
     guideAudio.stop();
     workout = null;
     if (elements.confirmDialog.open) elements.confirmDialog.close();
     showView("home");
-    showToast("该动作已暂停，请查看今日计划。");
+    showToast("该动作的计划已更新，请查看今日计划。");
   }
   if (!views.home.hidden) renderHome();
   if (elements.historyDialog.open) renderHistory();

@@ -34,7 +34,7 @@ function workSteps(exercise, dose, side, roundLabel, startingSide) {
     if (dose.holdSeconds) {
       steps.push(action(`保持 ${dose.holdSeconds} 秒`, dose.holdSeconds, { countDown: dose.holdSeconds >= 4 }));
     }
-    steps.push(action("缓慢回位", dose.tempoSeconds - lift, { audioCue: "lower" }));
+    steps.push(action(exercise.returnInstruction ?? "缓慢回位", dose.tempoSeconds - lift, { audioCue: exercise.returnCue ?? "lower" }));
     if (exercise.countDownReps) {
       const repDuration = dose.tempoSeconds + dose.holdSeconds;
       let secondsAfterStep = repDuration;

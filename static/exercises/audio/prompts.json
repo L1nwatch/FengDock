@@ -35,6 +35,9 @@
     "curl": "Curl.",
     "rest": "Take a breather.",
     "side_plank_rest_left": "Rest. Left side next.",
-    "side_plank_rest_right": "Rest. Right side next."
+    "side_plank_rest_right": "Rest. Right side next.",
+    "band_triceps_pushdown_prepare": "Sit upright. Keep your working elbow close to your side.",
+    "press_down": "Press down.",
+    "slowly_return": "Slowly return."
   }
 }

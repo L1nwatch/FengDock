@@ -13,7 +13,7 @@ def test_homepage_exercises_link_describes_the_training_plan():
     response = client.get("/")
 
     assert response.status_code == 200
-    assert 'data-description="腰背、肩胛与肱二头肌训练"' in response.text
+    assert 'data-description="腰背、肩胛与手臂训练"' in response.text
     assert 'href="/exercises/"' in response.text
 
 
@@ -22,7 +22,7 @@ def test_exercises_get_returns_app():
 
     assert response.status_code == 200
     body = response.text
-    assert '<h1 id="home-title">腰背、肩胛与肱二头肌训练</h1>' in body
+    assert '<h1 id="home-title">腰背、肩胛与手臂训练</h1>' in body
     assert 'id="start-button"' in body
     assert 'id="feedback-form"' in body
     assert 'name="feedback" value="+"' in body
@@ -60,11 +60,12 @@ def exercise_page():
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
-        page = browser.new_page(
+        context = browser.new_context(
             viewport={"width": 390, "height": 844},
             reduced_motion="reduce",
             timezone_id="America/Toronto",
         )
+        page = context.new_page()
         page.route("http://localhost/**", serve)
         page.clock.install(time=datetime(2026, 2, 1, 12, tzinfo=timezone.utc))
         yield page
@@ -78,7 +79,7 @@ def test_mobile_exercise_feedback_has_two_options_and_no_followup(exercise_page)
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto("http://localhost/exercises/")
     expect(page.locator(".plan-group h3")).to_have_text(["站姿", "仰卧", "坐姿"])
-    expect(page.locator(".plan-item")).to_have_count(7)
+    expect(page.locator(".plan-item")).to_have_count(8)
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     page.locator("#voice-toggle").click()
 
@@ -116,7 +117,8 @@ def test_one_workout_starts_six_or_seven_exercises_with_formal_curl_last(exercis
     page.locator("#voice-toggle").click()
     curl = page.locator('[data-exercise="band_curl"]')
     expect(curl).to_contain_text("每侧 2 组 × 8 次")
-    expect(curl.locator("button")).to_have_count(0)
+    expect(curl.get_by_role("button", name="开始引导")).to_have_count(0)
+    expect(curl.get_by_role("button", name="暂停计划")).to_have_count(1)
 
     start = page.locator("#start-button")
     skip = page.locator("#skip-exercise-button")
@@ -162,7 +164,7 @@ def test_archived_exercise_is_migrated_and_visible_in_history(exercise_page):
         })();"""
     )
     page.goto("http://localhost/exercises/")
-    expect(page.locator(".plan-item")).to_have_count(7)
+    expect(page.locator(".plan-item")).to_have_count(8)
     expect(page.locator("#plan-list")).not_to_contain_text("Static Plank")
     page.locator("#history-button").click()
     history = page.locator("#history-content")
@@ -170,7 +172,7 @@ def test_archived_exercise_is_migrated_and_visible_in_history(exercise_page):
     expect(history).to_contain_text("保持 45 秒")
     expect(history).to_contain_text("没问题")
     page.wait_for_function(
-        """() => JSON.parse(localStorage.getItem("fengdock.exercises.v1")).version === 5"""
+        """() => JSON.parse(localStorage.getItem("fengdock.exercises.v1")).version === 6"""
     )
 
 
@@ -400,3 +402,128 @@ def test_mobile_audio_recovers_from_interruptions_and_rebuilds_stuck_context(exe
         "window.exerciseContexts.length >= 3 && window.exerciseContexts.at(-1).context.state === 'running'"
     )
     assert errors == []
+
+
+def finish_daily_muscle(page, name):
+    page.locator("#start-button").click()
+    for index in range(6):
+        expect(page.locator("#exercise-position")).to_have_text(f"{index + 1} / 7")
+        page.locator("#skip-exercise-button").click()
+    expect(page.locator("#exercise-name")).to_contain_text(name)
+    page.locator("#complete-exercise").click()
+    page.locator('[value="+"]').click()
+    page.locator("#done-button").click()
+
+
+@pytest.mark.e2e
+def test_triceps_activation_staggers_muscles_and_uses_exact_guide(exercise_page):
+    page = exercise_page
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto("http://localhost/exercises/")
+    triceps = page.locator('[data-exercise="band_triceps_pushdown"]')
+    expect(triceps).to_contain_text("候选动作 · 尚未启用")
+    expect(page.locator('[data-due="true"]')).to_have_count(7)
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    triceps.get_by_role("button", name="启用候选动作").click()
+    expect(triceps).to_contain_text("尚未启用")
+    page.once("dialog", lambda dialog: dialog.accept())
+    triceps.get_by_role("button", name="启用候选动作").click()
+    expect(triceps).to_contain_text("顺延")
+    expect(triceps.get_by_role("button", name="开始引导")).to_have_count(0)
+    expect(page.locator('[data-due="true"]')).to_have_count(7)
+    finish_daily_muscle(page, "坐姿弹力带弯举")
+    expect(triceps).to_have_attribute("data-due", "false")
+    page.reload()
+    expect(triceps).to_have_attribute("data-due", "false")
+
+    page.clock.set_system_time(datetime(2026, 2, 2, 12, tzinfo=timezone.utc))
+    page.reload()
+    expect(triceps).to_have_attribute("data-due", "true")
+    expect(triceps).to_contain_text("每侧 1 组 × 8 次")
+    expect(triceps).not_to_contain_text("确认更高阻力")
+    page.locator("#start-button").click()
+    for index in range(6):
+        expect(page.locator("#exercise-position")).to_have_text(f"{index + 1} / 7")
+        page.locator("#skip-exercise-button").click()
+    expect(page.locator("#exercise-name")).to_contain_text("坐姿单臂弹力带下压")
+    page.clock.run_for(8100)
+    expect(page.locator("#step-instruction")).to_have_text("左侧 · 伸肘向下压")
+    page.clock.run_for(2000)
+    expect(page.locator("#step-instruction")).to_have_text("左侧 · 缓慢回到起始位置")
+    page.clock.run_for(72000)
+    expect(page.locator("#feedback-view")).to_be_visible()
+    expect(page.locator("#feedback-choices button")).to_have_count(2)
+    page.locator('[value="+"]').click()
+    page.locator("#done-button").click()
+    expect(triceps).to_contain_text("等待确认上次训练后的肩部恢复")
+    expect(triceps.get_by_role("button", name="恢复无加重")).to_have_count(0)
+    page.clock.set_system_time(datetime(2026, 2, 3, 12, tzinfo=timezone.utc))
+    page.reload()
+    triceps.get_by_role("button", name="恢复无加重").click()
+    expect(triceps).not_to_contain_text("等待确认")
+    page.locator("#history-button").click()
+    expect(page.locator("#history-content")).to_contain_text("次日恢复无加重")
+    assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    assert errors == []
+
+
+@pytest.mark.e2e
+def test_triceps_readiness_can_keep_l1_after_three_recovered_positives(exercise_page):
+    page = exercise_page
+    page.goto("http://localhost/exercises/")
+    triceps = page.locator('[data-exercise="band_triceps_pushdown"]')
+    page.once("dialog", lambda dialog: dialog.accept())
+    triceps.get_by_role("button", name="启用候选动作").click()
+    curl = page.locator('[data-exercise="band_curl"]')
+    curl.get_by_role("button", name="暂停计划").click()
+    expect(curl).to_contain_text("已暂停")
+    for index, (training_day, recovery_day) in enumerate([(1, 2), (4, 5), (8, 9), (11, 12)]):
+        page.clock.set_system_time(datetime(2026, 2, training_day, 12, 10 * (index + 1), tzinfo=timezone.utc))
+        page.reload()
+        finish_daily_muscle(page, "坐姿单臂弹力带下压")
+        expect(triceps.locator(".level-chip")).to_have_text("L1")
+        page.clock.set_system_time(datetime(2026, 2, recovery_day, 12, tzinfo=timezone.utc))
+        page.reload()
+        if training_day == 8:
+            page.once("dialog", lambda dialog: dialog.dismiss())
+        elif training_day == 11:
+            page.once("dialog", lambda dialog: dialog.accept())
+        triceps.get_by_role("button", name="恢复无加重").click()
+        expect(triceps.get_by_role("button", name="恢复无加重")).to_have_count(0)
+        expect(triceps.locator(".level-chip")).to_have_text("L2" if training_day == 11 else "L1")
+    expect(triceps).to_contain_text("每侧 2 组 × 8 次")
+    page.locator("#history-button").click()
+    page.get_by_role("button", name="撤销反馈").first.click()
+    expect(page.locator("#history-content")).to_contain_text("反馈已撤销")
+    page.locator("#close-history").click()
+    expect(triceps.locator(".level-chip")).to_have_text("L1")
+
+
+@pytest.mark.e2e
+def test_concurrent_muscle_workouts_cannot_save_twice(exercise_page):
+    page = exercise_page
+    page.goto("http://localhost/exercises/")
+    page.locator("#voice-toggle").click()
+    page.locator("#start-button").click()
+    for index in range(6):
+        expect(page.locator("#exercise-position")).to_have_text(f"{index + 1} / 7")
+        page.locator("#skip-exercise-button").click()
+    expect(page.locator("#exercise-name")).to_contain_text("坐姿弹力带弯举")
+
+    other = page.context.new_page()
+    try:
+        def serve(route):
+            response = client.get(route.request.url.removeprefix("http://localhost"))
+            route.fulfill(status=response.status_code,
+                          content_type=response.headers.get("content-type", "text/plain"), body=response.content)
+        other.route("http://localhost/**", serve)
+        other.clock.install(time=datetime(2026, 2, 1, 12, tzinfo=timezone.utc))
+        other.goto("http://localhost/exercises/")
+        finish_daily_muscle(other, "坐姿弹力带弯举")
+        expect(page.locator("#home-view")).to_be_visible()
+        expect(page.locator('[data-exercise="band_curl"]')).to_have_attribute("data-due", "false")
+        records = page.evaluate('JSON.parse(localStorage.getItem("fengdock.exercises.v1")).sessions.flatMap(s => s.records)')
+        assert len([record for record in records if record["exercise_id"] == "band_curl"]) == 1
+    finally:
+        other.close()

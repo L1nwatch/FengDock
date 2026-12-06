@@ -3,7 +3,7 @@
   "language": "en-US",
   "model": "gpt-4o-mini-tts",
   "voice": "marin",
-  "generated_at": "2026-11-15T19:51:03Z",
+  "generated_at": "2026-12-06T19:31:49Z",
   "cues": {
     "voice_enabled": {
       "file": "voice_enabled.80fe5935af5b.mp3",
@@ -154,6 +154,21 @@
       "file": "side_plank_rest_right.c1f8fb6c8fb2.mp3",
       "text": "Rest. Right side next.",
       "sha256": "c1f8fb6c8fb28e7d1fbd5b0c8aab25ad7706a0516185f2b1187b955fff322003"
+    },
+    "band_triceps_pushdown_prepare": {
+      "file": "band_triceps_pushdown_prepare.04c6ae631696.mp3",
+      "text": "Sit upright. Keep your working elbow close to your side.",
+      "sha256": "04c6ae6316967776bc61c61241af641d114123c6f84f7e06cfa35e23a2528cd8"
+    },
+    "press_down": {
+      "file": "press_down.100be6212c02.mp3",
+      "text": "Press down.",
+      "sha256": "100be6212c0211771fa1fba8da479abbc61a4fcfbc43021e123e2d6f1d4af39c"
+    },
+    "slowly_return": {
+      "file": "slowly_return.00958decad00.mp3",
+      "text": "Slowly return.",
+      "sha256": "00958decad00f1a120a0d089cfc9303a233ce1e56c0226eb6b2b1f774fc37c9c"
     }
   }
 }
