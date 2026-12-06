@@ -29,6 +29,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from app.mcp_auth import PersistentOAuthProvider
+from app.mcp_milestone import MilestoneAt, MilestoneChanges, MilestoneId, MilestoneRef, MilestoneScrumRef, MilestoneTitle
 from app.mcp_todo import Priority, TodoChanges, TodoCompletion, TodoId, TodoLabel, TodoState, TodoTitle, WorkflowStatus
 from vendor.conclusion.app import db as decision_db
 from vendor.conclusion.app.schemas import (
@@ -87,6 +88,9 @@ mcp = FastMCP(
         "Conclusion decision knowledge base. Use create_todo, update_todo, and complete_todo for ordinary "
         "TriggerToDo tasks, including dates and recurrence. Use list_todo_lists and search_todos to find or "
         "verify tasks. Date triggers control Today visibility and do not send notifications. "
+        "Use list_milestones to find milestone IDs and the milestone write tools to create, update, or "
+        "delete milestones. Milestone link updates replace only the supplied link types; deletion keeps "
+        "the linked Epics, tasks, and Sprints. "
         "Use the Scrum write tools when the user asks to change a "
         "Sprint or its backlog, and Conclusion write tools when asked to save or update a conclusion. "
         "Use list_decisions and get_decision for Decision Trees. Use their latest version for writes. "
@@ -647,6 +651,54 @@ async def list_milestones(
                 item.pop(field, None)
         compact.append(item)
     return _page(compact, limit)
+
+
+@mcp.tool(annotations=write_tool)
+async def create_milestone(
+    title: MilestoneTitle,
+    milestone_at: MilestoneAt | None = None,
+    location: StrictStr | None = None,
+    notes: StrictStr | None = None,
+    epic_keys: list[MilestoneRef] | None = None,
+    task_ids: list[MilestoneRef] | None = None,
+    scrum_ids: list[MilestoneScrumRef] | None = None,
+) -> dict[str, Any]:
+    """Create a TriggerToDo milestone with optional Epic, task, and Sprint links.
+
+    Use list_epics, search_todos, and list_scrums to find link IDs. Sprint IDs are strings.
+    After an uncertain result, check list_milestones before retrying creation.
+    """
+    _require_write_scope("Milestone")
+    return await _write_trigger_json(
+        "POST", "/api/milestones", {
+            "title": title, "milestone_at": milestone_at, "location": location, "notes": notes,
+            "epic_keys": epic_keys or [], "task_ids": task_ids or [], "scrum_ids": scrum_ids or [],
+        }, operation="milestone creation", verify_tool="list_milestones",
+    )
+
+
+@mcp.tool(annotations=write_tool)
+async def update_milestone(milestone_id: MilestoneId, changes: MilestoneChanges) -> dict[str, Any]:
+    """Edit a milestone using its ID from list_milestones.
+
+    Omitted fields keep their values. Null clears optional fields. Supplied link arrays
+    replace that type of link; [] or null clears it. Linked records themselves stay intact.
+    """
+    _require_write_scope("Milestone")
+    return await _write_trigger_json(
+        "PATCH", f"/api/milestones/{milestone_id}", changes.model_dump(mode="json", exclude_unset=True),
+        operation="milestone update", verify_tool="list_milestones",
+    )
+
+
+@mcp.tool(annotations=write_tool.model_copy(update={"destructiveHint": True}))
+async def delete_milestone(milestone_id: MilestoneId) -> dict[str, Any]:
+    """Delete a milestone and its links when requested; keep the linked Epics, tasks, and Sprints."""
+    _require_write_scope("Milestone")
+    return await _write_trigger_json(
+        "DELETE", f"/api/milestones/{milestone_id}", None,
+        operation="milestone deletion", verify_tool="list_milestones",
+    )
 
 
 @mcp.tool(annotations=read_only)

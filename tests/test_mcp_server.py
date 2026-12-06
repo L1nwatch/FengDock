@@ -57,6 +57,9 @@ def test_mcp_requires_oauth_and_advertises_tool_side_effects(tmp_path, monkeypat
         "create_todo",
         "update_todo",
         "complete_todo",
+        "create_milestone",
+        "update_milestone",
+        "delete_milestone",
         "create_conclusion",
         "update_conclusion",
         "create_decision_model",
@@ -77,7 +80,7 @@ def test_mcp_requires_oauth_and_advertises_tool_side_effects(tmp_path, monkeypat
         if name not in write_names
     )
     assert {tool.name for tool in tools if tool.annotations.destructiveHint} == {
-        "manage_scrum_items", "update_decision_tree", "delete_decision",
+        "manage_scrum_items", "update_decision_tree", "delete_decision", "delete_milestone",
     }
 
 
@@ -182,12 +185,15 @@ def test_oauth_pkce_flow_issues_access_and_refresh_tokens(tmp_path, monkeypatch)
         )
         assert listed.status_code == 200, listed.text
         tools = listed.json()["result"]["tools"]
-        assert len(tools) == 32
+        assert len(tools) == 35
         assert {tool["name"] for tool in tools} >= {
             "search_todos",
             "create_todo",
             "update_todo",
             "complete_todo",
+            "create_milestone",
+            "update_milestone",
+            "delete_milestone",
             "get_finance_overview",
             "search_conclusions",
             "create_conclusion",
@@ -209,6 +215,8 @@ def test_oauth_pkce_flow_issues_access_and_refresh_tokens(tmp_path, monkeypatch)
         assert schemas["create_todo"]["recurrence_interval"]["anyOf"][0]["minimum"] == 1
         assert set(schemas["complete_todo"]) == {"list_id", "task_id"}
         assert schemas["update_todo"]["changes"]["$ref"] == "#/$defs/TodoChanges"
+        assert schemas["update_milestone"]["changes"]["$ref"] == "#/$defs/MilestoneChanges"
+        assert schemas["delete_milestone"]["milestone_id"]["minimum"] == 1
         assert schemas["create_scrum"]["start_date"]["format"] == "date"
         assert schemas["manage_scrum_items"]["operations"]["maxItems"] == 100
         assert set(schemas["manage_scrum_items"]["operations"]["items"]["discriminator"]["mapping"]) == {
