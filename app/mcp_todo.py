@@ -5,8 +5,9 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field, StrictStr, StringConstraints, model_validator
 
 from vendor.TriggerToDo.app.todo_contract import DateScheduleChanges
+from app.mcp_todo_search import completion_iso
 
-TodoId = Annotated[str, Field(strict=True, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-][A-Za-z0-9._=+~-]*$")]
+TodoId = Annotated[str, Field(strict=True, min_length=1, pattern=r"^[A-Za-z0-9_-][A-Za-z0-9._=+~-]*$")]
 TodoTitle = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=1024)]
 TodoLabel = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=128)]
 Priority = Literal["low", "normal", "high"]
@@ -69,6 +70,7 @@ class TodoState(BaseModel):
     source: str | None
     created_at: str | None
     updated_at: str | None
+    completed_at: str | None = None
 
     @classmethod
     def from_rest(cls, task: dict[str, Any]) -> "TodoState":
@@ -85,6 +87,7 @@ class TodoState(BaseModel):
             trigger_ref=metadata.get("triggerRef"), workflow_status=metadata.get("wfStatus"),
             epic_key=metadata.get("epicKey"), pool=metadata.get("pool"), source=metadata.get("source"),
             created_at=task.get("createdDateTime"), updated_at=task.get("lastModifiedDateTime"),
+            completed_at=completion_iso(task),
         )
 
 

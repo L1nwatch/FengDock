@@ -2,6 +2,74 @@
 
 The three Todo write tools require `fengdock:write` alongside `fengdock:read`. Use `list_todo_lists` to locate a list and `search_todos` with `include_details: true` to verify saved task information. Task search returns `listId` and `taskId`. Pass those values as `list_id` and `task_id` to the write tools.
 
+List and task IDs are opaque identifiers. Pass them in full, including IDs longer than 128
+characters; never truncate an ID or substitute the title. Same-title tasks are separate instances.
+
+## Read instances and review completed work
+
+`search_todos` reads the same persisted SQLite Todo records as the web app. The route retains
+its historical `/cache/tasks` name; this deployment uses it as the local authoritative store,
+with no external synchronization during reads. An old planned date or modification time does
+not indicate a synchronization fault. Default search includes completed tasks and all lists;
+the board separately hides completed tasks and tasks older than its visibility cutoff.
+
+| Input | Behavior |
+| --- | --- |
+| `query`, `title_only` | Case-insensitive text search. Set `title_only: true` for title markers such as `[Daily]`, `[Weekly]`, or `[Monthly]`. |
+| `list_id`, `task_id` | Find the exact instance. `task_id` requires `list_id`. |
+| `start_date`, `end_date` | Inclusive local dates in `YYYY-MM-DD`; either bound is optional. |
+| `date_field` | `planned` (default), `completed`, or `modified`. These timestamps are never substituted for one another. |
+| `timezone` | IANA time zone, default `America/Toronto`. Local midnight and DST determine date membership. |
+| `pending_on` | Unfinished instances planned on or before that local date, plus undated tasks. Includes overdue instances. Cannot be combined with the date range or `task_status: completed`. |
+| `cursor`, `limit` | Follow `next_cursor` until null to read the complete result; `limit` is the page size (1–100). Keep the filters unchanged between pages. |
+
+For today's pending Daily instances:
+
+```json
+{"query":"[Daily]","title_only":true,"pending_on":"2026-12-06","timezone":"America/Toronto","limit":100}
+```
+
+For a Monday–Sunday weekly completion count:
+
+```json
+{"query":"[Daily]","title_only":true,"task_status":"completed","date_field":"completed","start_date":"2026-11-30","end_date":"2026-12-06","timezone":"America/Toronto","limit":100}
+```
+
+Use the same query with `[Weekly]` or `[Monthly]` for those title markers. A marker does not
+create or define recurrence; the task's saved repeat settings control the next occurrence.
+An uncompleted recurring task keeps its old planned date. No ungenerated instances are added
+to results or counted as missed days. Report completion counts when daily coverage is unknown;
+do not calculate a completion rate from absent instances.
+
+Each result keeps `dueDateTime`, `dueTimeZone`, and `lastModifiedDateTime`, and adds:
+
+- `plannedDate`: the planned date in the requested timezone.
+- `completedAt`: reliable actual completion time as UTC RFC3339, or null.
+- `completedDate`: its date in the requested timezone, or null.
+- `completionTimeKnown`: whether a reliable completion time is available.
+
+New completions save `completedDateTime` in the shared task record. Imported completion times
+are exposed when present. Legacy completed records without that field remain unknown, including
+when completion is retried; they are never backfilled from last modification, the due date,
+or the existence of a successor. Write results also return `completed_at`.
+
+The response has `result_status: "ok"`, `count`, `returned`, `items`, and `next_cursor`.
+`unknown_completion_times` counts completed matches with unknown completion times before the
+date filter. `date_coverage.unknown_dates` counts records whose selected date is unknown and
+cannot be assigned to the requested range; `date_coverage.complete` is false in that case.
+Those records do not silently enter a weekly completion count. A zero count with incomplete
+date coverage does not prove that no work was completed.
+
+`source` reports the storage mode, read time, latest task change, and whether external sync is
+enabled. Missing source metadata is explicitly marked `unknown`. Read failures produce the
+`TODO_READ_FAILED` tool error instead of an empty list; an explicitly stale source produces
+`TODO_DATA_STALE`. Pagination detects concurrent task changes (`TODO_PAGE_CHANGED`); restart
+from the first page rather than combining different snapshots. Changed filters require a new
+query (`TODO_CURSOR_MISMATCH`). Invalid cursors produce `TODO_INVALID_CURSOR`.
+
+`list_routine_checks` reads manual Routine Tracker checks, a separate record type. Its empty
+result cannot be used to infer that no Daily, Weekly, or Monthly Todo was completed.
+
 ## Create a task
 
 `create_todo` requires `title`. Omit `list_id` to use Inbox. An explicit list ID must exist. The remaining inputs are optional.

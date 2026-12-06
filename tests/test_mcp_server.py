@@ -214,6 +214,9 @@ def test_oauth_pkce_flow_issues_access_and_refresh_tokens(tmp_path, monkeypatch)
         assert schemas["create_todo"]["due_at"]["anyOf"][0]["format"] == "date-time"
         assert schemas["create_todo"]["recurrence_interval"]["anyOf"][0]["minimum"] == 1
         assert set(schemas["complete_todo"]) == {"list_id", "task_id"}
+        for name in ("update_todo", "complete_todo"):
+            assert "maxLength" not in schemas[name]["list_id"]
+            assert "maxLength" not in schemas[name]["task_id"]
         assert schemas["update_todo"]["changes"]["$ref"] == "#/$defs/TodoChanges"
         assert schemas["update_milestone"]["changes"]["$ref"] == "#/$defs/MilestoneChanges"
         assert schemas["delete_milestone"]["milestone_id"]["minimum"] == 1

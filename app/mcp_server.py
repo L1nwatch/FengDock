@@ -31,6 +31,7 @@ from mcp.types import ToolAnnotations
 from app.mcp_auth import PersistentOAuthProvider
 from app.mcp_milestone import MilestoneAt, MilestoneChanges, MilestoneId, MilestoneRef, MilestoneScrumRef, MilestoneTitle
 from app.mcp_todo import Priority, TodoChanges, TodoCompletion, TodoId, TodoLabel, TodoState, TodoTitle, WorkflowStatus
+from app.mcp_todo_search import search_todo_page
 from vendor.conclusion.app import db as decision_db
 from vendor.conclusion.app.schemas import (
     DecisionChanges,
@@ -454,34 +455,33 @@ async def search_todos(
     include_details: bool = Field(default=False, description="Include body and recurrence details when true"),
     body_max_chars: int = Field(default=1000, ge=100, le=2000, description="Per-task body limit in detail mode"),
     limit: int = Field(default=50, ge=1, le=100),
+    task_id: TodoId | None = None,
+    start_date: ScrumDate | None = None,
+    end_date: ScrumDate | None = None,
+    date_field: Literal["planned", "completed", "modified"] = "planned",
+    timezone: IanaTimezone = "America/Toronto",
+    pending_on: ScrumDate | None = None,
+    cursor: Annotated[str, Field(strict=True, max_length=2048)] | None = None,
+    title_only: bool = False,
 ) -> dict[str, Any]:
-    """Search cached TriggerToDo tasks without synchronizing or modifying them."""
-    data = await _get_json(
-        TRIGGER_URL,
-        "/api/todo/cache/tasks",
-        {"pool": pool, "wf_status": workflow_status, "include_deleted": False},
+    """Search the same persisted Todo instances as the TriggerToDo website, including completed tasks.
+
+    Daily/Weekly/Monthly title markers do not define recurrence. Use pending_on for unfinished
+    instances due on or before that local date (including undated tasks). For weekly reviews,
+    use date_field=completed and Monday/Sunday dates; missing completion times stay unknown.
+    Follow next_cursor with identical filters until null. If tasks change, restart the query.
+    No synchronization, completion, or occurrence generation happens during this read.
+    """
+    try:
+        data = await _get_json(TRIGGER_URL, "/api/todo/cache/tasks", {"include_deleted": False})
+    except ToolError as exc:
+        raise ToolError("TODO_READ_FAILED: TriggerToDo tasks are currently unavailable") from exc
+    return search_todo_page(
+        data, query=query, pool=pool, workflow_status=workflow_status, task_status=task_status,
+        list_id=list_id, task_id=task_id, start_date=start_date, end_date=end_date, date_field=date_field,
+        timezone_name=timezone, pending_on=pending_on, cursor=cursor, title_only=title_only,
+        include_details=include_details, body_max_chars=body_max_chars, limit=limit,
     )
-    items = data.get("items", [])
-    if query:
-        needle = query.casefold()
-        items = [item for item in items if needle in f"{item.get('title', '')}\n{item.get('bodyContent', '')}".casefold()]
-    if task_status:
-        items = [item for item in items if item.get("status") == task_status]
-    if list_id:
-        items = [item for item in items if item.get("listId") == list_id]
-    total = len(items)
-    returned = []
-    for source in items[:limit]:
-        item = dict(source)
-        if include_details:
-            body = str(item.get("bodyContent") or "")
-            item["bodyContent"] = body[:body_max_chars]
-            item["bodyTruncated"] = len(body) > body_max_chars
-        else:
-            item.pop("bodyContent", None)
-            item.pop("recurrenceJson", None)
-        returned.append(item)
-    return {"count": total, "returned": len(returned), "truncated": total > len(returned), "items": returned}
 
 
 @mcp.tool(annotations=write_tool)
@@ -795,7 +795,11 @@ async def list_routine_checks(
     end_date: str = Field(description="Inclusive ISO date (YYYY-MM-DD)"),
     limit: int = Field(default=100, ge=1, le=500),
 ) -> dict[str, Any]:
-    """List TriggerToDo routine completion checks in a date range."""
+    """List manual Routine Tracker checks, separate from completed Todo instances.
+
+    An empty result does not mean no Daily/Weekly/Monthly tasks were completed.
+    Use search_todos with date_field=completed for actual Todo completion history.
+    """
     data = await _get_json(
         TRIGGER_URL, "/api/routines/checks", {"start_date": start_date, "end_date": end_date}
     )
