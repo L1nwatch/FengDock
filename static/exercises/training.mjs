@@ -1,7 +1,7 @@
-import { ARCHIVED_EXERCISES, EXERCISES, GROUPS } from "./config.mjs?v=9";
+import { ARCHIVED_EXERCISES, EXERCISES, GROUPS } from "./config.mjs?v=10";
 
 export const STORAGE_KEY = "fengdock.exercises.v1";
-const STORAGE_VERSION = 6;
+const STORAGE_VERSION = 7;
 const HOUR = 3_600_000;
 const EXERCISE_BY_ID = Object.fromEntries(EXERCISES.map((exercise) => [exercise.id, exercise]));
 export const FEEDBACK_LABELS = { "+": "+ 合适", "0": "0 合适", "-": "− 不合适", good: "没问题", bad: "不舒服" };
@@ -14,13 +14,27 @@ function initialState(exercise, now) {
     epoch: 0,
     positiveStreak: 0,
     status: "active",
-    enabled: !exercise.activationRequired,
     availableSince: now.toISOString(),
     lastProgressionDate: null,
     progressionType: null,
     lastChange: null,
     resistanceNote: exercise.resistanceNote,
   };
+}
+
+// Remove retired on/off state from current plans and undo snapshots, retaining audit history.
+function automaticState(state) {
+  const next = { ...state };
+  delete next.enabled;
+  delete next.activationConfirmation;
+  if (next.lastChange?.type === "manualPause") {
+    next.status = next.lastChange.before?.status === "maintenance" ? "maintenance" : "active";
+  }
+  if (["enabled", "manualPause"].includes(next.lastChange?.type)) {
+    next.lastChange = null;
+    next.progressionType = null;
+  }
+  return next;
 }
 
 export function migrateStore(previous = {}, now = new Date()) {
@@ -31,7 +45,9 @@ export function migrateStore(previous = {}, now = new Date()) {
     voiceEnabled: previous.voiceEnabled !== false,
     sessions: previous.sessions ?? [],
     changes: previous.changes ?? [],
-    undo: previous.undo ?? {},
+    undo: Object.fromEntries(Object.entries(previous.undo ?? {}).map(([id, undo]) => [
+      id, { ...undo, before: automaticState(undo.before) },
+    ])),
     archived: {
       ...previous.archived,
       ...Object.fromEntries(Object.entries(ARCHIVED_EXERCISES).map(([id, name]) => [
@@ -40,7 +56,7 @@ export function migrateStore(previous = {}, now = new Date()) {
     },
     exercises: Object.fromEntries(EXERCISES.map((exercise) => [
       exercise.id,
-      { ...initialState(exercise, now), ...previous.exercises?.[exercise.id] },
+      automaticState({ ...initialState(exercise, now), ...previous.exercises?.[exercise.id] }),
     ])),
   };
   if (previous.version < 4 && previous.exercises?.seated_cat_cow?.tempoSeconds === 6) {
@@ -114,7 +130,7 @@ function independentSchedule(store, exercise, now) {
     next.setHours(0, 0, 0, 0);
   }
   const awaitingRecovery = pendingRecovery(store, exercise.id);
-  const due = state.enabled !== false && state.status !== "paused" && !awaitingRecovery && +next <= +new Date(now);
+  const due = state.status !== "paused" && !awaitingRecovery && +next <= +new Date(now);
   const dose = Object.fromEntries(Object.keys(exercise.initial).map((field) => [field, state[field]]));
   if (state.weeklySets != null) dose.sets = setsForSlot(state, slot);
   return {
@@ -156,25 +172,10 @@ export function recoveryAvailable(record, now) {
   return (record.day ?? dayKey(record.timestamp)) < dayKey(now);
 }
 
-export function enableExercise(store, exerciseId, confirmation, now) {
-  const exercise = EXERCISE_BY_ID[exerciseId];
-  const state = store.exercises[exerciseId];
-  if (!exercise.activationRequired || !confirmation?.medicalCleared || !confirmation?.equipmentSafe) {
-    throw new Error("请先确认医疗评估允许训练，并确认弹力带可以安全固定。");
-  }
-  if (state.enabled) return null;
-  const before = { ...state };
-  state.enabled = true;
-  state.availableSince = now.toISOString();
-  state.activationConfirmation = { ...confirmation, timestamp: now.toISOString() };
-  return recordChange(store, exercise, before, "enabled", now);
-}
-
 export function confirmRecovery(store, exerciseId, recordId, confirmation, now) {
   const exercise = EXERCISE_BY_ID[exerciseId];
-  const state = store.exercises[exerciseId];
   const record = pendingRecovery(store, exerciseId);
-  if (state.enabled === false || record?.id !== recordId || !["ok", "worse"].includes(confirmation?.outcome)) {
+  if (record?.id !== recordId || !["ok", "worse"].includes(confirmation?.outcome)) {
     throw new Error("请查看该动作最新的待确认恢复记录。");
   }
   if (confirmation.outcome === "ok" && !recoveryAvailable(record, now)) {
@@ -185,16 +186,6 @@ export function confirmRecovery(store, exerciseId, recordId, confirmation, now) 
   return progress(store, exercise, now);
 }
 
-export function pauseExercise(store, exerciseId, now) {
-  const exercise = EXERCISE_BY_ID[exerciseId];
-  const state = store.exercises[exerciseId];
-  if (state.enabled === false || state.status === "paused") return null;
-  const before = { ...state };
-  state.status = "paused";
-  delete store.undo[exerciseId];
-  return recordChange(store, exercise, before, "manualPause", now);
-}
-
 function resetStreak(state) {
   state.epoch += 1;
   state.positiveStreak = 0;
@@ -202,7 +193,7 @@ function resetStreak(state) {
 }
 
 function snapshot(exercise, state) {
-  const fields = [...Object.keys(exercise.initial), "level", "version", "status", "enabled", "resistanceNote"];
+  const fields = [...Object.keys(exercise.initial), "level", "version", "status", "resistanceNote"];
   return Object.fromEntries(fields.map((field) => [field, state[field]]));
 }
 
@@ -267,7 +258,7 @@ export function eligibleStreak(store, exerciseId) {
 function progress(store, exercise, now) {
   const state = store.exercises[exercise.id];
   const target = GROUPS[exercise.group].positiveTarget;
-  if (state.enabled === false || state.status === "paused" || eligibleStreak(store, exercise.id) < target) return null;
+  if (state.status === "paused" || eligibleStreak(store, exercise.id) < target) return null;
   if (exercise.recoveryRequired) {
     const recent = recordsFor(store, exercise.id)
       .filter((record) => !record.voidedAt && record.epoch === state.epoch && record.eligible).slice(0, target);
@@ -383,7 +374,7 @@ export function replaceFeedback(store, exerciseId, recordId, feedback, now) {
 export function resumeExercise(store, exerciseId, now) {
   const exercise = EXERCISE_BY_ID[exerciseId];
   const state = store.exercises[exerciseId];
-  if (state.enabled === false || state.status !== "paused") return null;
+  if (state.status !== "paused") return null;
   const before = { ...state };
   state.status = "active";
   delete store.undo[exerciseId];

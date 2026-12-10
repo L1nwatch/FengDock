@@ -96,7 +96,6 @@ export const EXERCISES = [
     name: "Seated Single-arm Resistance Band Triceps Pushdown", chineseName: "坐姿单臂弹力带下压",
     purpose: "肱三头肌增肌",
     cue: "坐稳并自然呼吸。弹力带安全固定后，上臂靠近身体，伸肘下压再缓慢回位。不耸肩、不摆动躯干、不锁死肘关节，每组保留约 2–3 次余力。",
-    activationRequired: true,
     recoveryRequired: true,
     movement: "伸肘向下压，再缓慢回位", liftCue: "press_down",
     returnCue: "slowly_return", returnInstruction: "缓慢回到起始位置",

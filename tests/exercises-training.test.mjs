@@ -5,15 +5,23 @@ import { EXERCISES, GROUPS, ARCHIVED_EXERCISES } from "../static/exercises/confi
 import {
   addDays, latestFeedback, migrateStore, replaceFeedback, resumeExercise,
   saveTraining, schedule, setsForSlot, undoFeedback, updateResistance,
-  enableExercise, confirmRecovery, pendingRecovery, pauseExercise, dayKey, eligibleStreak,
+  confirmRecovery, pendingRecovery, dayKey, eligibleStreak,
 } from "../static/exercises/training.mjs";
 import { buildSteps } from "../static/exercises/guide.mjs";
 
 const exercises = Object.fromEntries(EXERCISES.map((exercise) => [exercise.id, exercise]));
-const originalExercises = EXERCISES.filter((exercise) => !exercise.activationRequired);
+const originalExercises = EXERCISES.filter((exercise) => exercise.id !== "band_triceps_pushdown");
 const start = new Date(2026, 1, 1, 12);
 const hour = 3_600_000;
 let serial = 0;
+
+function singleMuscleStore(id = "band_curl") {
+  const store = migrateStore({}, start);
+  for (const exercise of EXERCISES.filter((item) => item.group === "muscle" && item.id !== id)) {
+    store.exercises[exercise.id].status = "paused";
+  }
+  return store;
+}
 
 function submit(store, exercise, time, feedback = "+", options = {}) {
   const id = String(++serial);
@@ -28,15 +36,16 @@ function submit(store, exercise, time, feedback = "+", options = {}) {
 function positiveRun(store, exercise, date) {
   let last;
   for (let count = 0; count < GROUPS[exercise.group].positiveTarget; count += 1) {
-    const time = schedule(store, exercise, date).next;
+    const plan = schedule(store, exercise, date);
+    const time = plan.due ? date : plan.next;
     last = submit(store, exercise, time).result;
     date = addDays(time, 1);
   }
   return { date, change: last };
 }
 
-test("initial plans have seven independent doses and a formal first curl", () => {
-  const store = migrateStore();
+test("all listed exercises participate automatically with one muscle per day", () => {
+  const store = migrateStore({}, start);
   assert.deepEqual(originalExercises.map(({ id, group }) => [id, group]), [
     ["seated_cat_cow", "back"], ["glute_bridge", "back"], ["supine_march", "back"],
     ["shoulder_rolls", "shoulder"], ["serratus_punch", "shoulder"], ["wall_slide", "shoulder"],
@@ -50,7 +59,8 @@ test("initial plans have seven independent doses and a formal first curl", () =>
     [8, 0, 1, 7], [8, 0, 1, 7], [8, 0, 2, 2],
   ]);
   for (const exercise of originalExercises) assert.equal(schedule(store, exercise, start).due, true);
-  assert.equal(schedule(store, exercises.band_triceps_pushdown, start).due, false);
+  assert.equal(schedule(store, exercises.band_triceps_pushdown, start).deferred, true);
+  assert.ok(EXERCISES.every(({ id }) => !("enabled" in store.exercises[id])));
   const { dose } = schedule(store, exercises.band_curl, start);
   assert.deepEqual([dose.sets, dose.reps], [2, 8]);
 });
@@ -65,7 +75,7 @@ test("legacy migration retains stored records, feedback, doses, levels and revie
     sessions: [{ id: "old", timestamp: start.toISOString(), records }],
   };
   const migrated = migrateStore(previous);
-  assert.equal(migrated.version, 6);
+  assert.equal(migrated.version, 7);
   assert.equal(migrated.voiceEnabled, false);
   assert.deepEqual(migrated.sessions, previous.sessions);
   assert.deepEqual(migrated.levels, previous.levels);
@@ -77,7 +87,7 @@ test("legacy migration retains stored records, feedback, doses, levels and revie
 
 test("all seven can progress past L100 with no changes to their configured bounds", () => {
   for (const exercise of originalExercises) {
-    const store = migrateStore();
+    const store = singleMuscleStore();
     const state = store.exercises[exercise.id];
     state.level = 100;
     const { change } = positiveRun(store, exercise, start);
@@ -93,7 +103,7 @@ test("all seven can progress past L100 with no changes to their configured bound
 });
 
 test("positive feedback advances the plan directly and still requires eligible intervals", () => {
-  const store = migrateStore();
+  const store = singleMuscleStore();
   const exercise = exercises.seated_cat_cow;
   const yesterdayNight = new Date(2026, 1, 1, 23);
   submit(store, exercise, yesterdayNight);
@@ -112,7 +122,7 @@ test("positive feedback advances the plan directly and still requires eligible i
 });
 
 test("skipping preserves the streak and a single negative pauses without changing the dose", () => {
-  const store = migrateStore();
+  const store = singleMuscleStore();
   const exercise = exercises.glute_bridge;
   submit(store, exercise, start);
   const second = addDays(start, 1);
@@ -133,7 +143,7 @@ test("skipping preserves the streak and a single negative pauses without changin
 
 test("bridge and march individually increase hold, then sets, then maintain", () => {
   for (const exercise of [exercises.glute_bridge, exercises.supine_march]) {
-    const store = migrateStore();
+    const store = singleMuscleStore();
     const state = store.exercises[exercise.id];
     state.reps = exercise.progression[0].max;
     let date = start;
@@ -162,6 +172,7 @@ test("older trials retain their time and history without gating formal curl sess
     prescribed_dose: { trial: true, reps: 3, sets: 1 }, attempted: true, completed: true, feedback: "+",
   };
   const store = migrateStore({ version: 4, sessions: [{ records: [oldRecord] }] });
+  store.exercises.band_triceps_pushdown.status = "paused";
   const twoDays = new Date(+start + 48 * hour);
   assert.equal(schedule(store, exercise, new Date(+twoDays - 1)).due, false);
   const { due, dose } = schedule(store, exercise, twoDays);
@@ -172,7 +183,7 @@ test("older trials retain their time and history without gating formal curl sess
 });
 
 test("curl allocates weekly sets across training days, honors delays and increases resistance only on confirmation", () => {
-  const store = migrateStore();
+  const store = singleMuscleStore();
   const exercise = exercises.band_curl;
   const state = store.exercises[exercise.id];
   Object.assign(state, { reps: 14 });
@@ -214,7 +225,7 @@ test("curl allocates weekly sets across training days, honors delays and increas
 });
 
 test("no higher resistance uses bounded eccentric tempo and maintains the existing resistance", () => {
-  const store = migrateStore();
+  const store = singleMuscleStore();
   const exercise = exercises.band_curl;
   const state = store.exercises[exercise.id];
   Object.assign(state, { reps: 14, daysPerWeek: 3, weeklySets: 10, level: 8 });
@@ -234,7 +245,7 @@ test("no higher resistance uses bounded eccentric tempo and maintains the existi
 });
 
 test("daily crossover, reload and correction retain the historical prescription", () => {
-  let store = migrateStore();
+  let store = singleMuscleStore();
   const exercise = exercises.seated_cat_cow;
   const { date } = positiveRun(store, exercise, start);
   const id = latestFeedback(store, exercise.id).id;
@@ -256,7 +267,7 @@ test("daily crossover, reload and correction retain the historical prescription"
 });
 
 test("timed steps honor bilateral totals, holds and eccentric tempo", () => {
-  const store = migrateStore();
+  const store = singleMuscleStore();
   const march = exercises.supine_march;
   const steps = buildSteps(march, schedule(store, march, start).dose);
   assert.equal(steps.filter(({ instruction }) => instruction.endsWith("保持 2 秒")).length, 16);
@@ -269,7 +280,7 @@ test("timed steps honor bilateral totals, holds and eccentric tempo", () => {
 });
 
 test("a retried write is idempotent and a stale plan cannot create a second rating", () => {
-  const store = migrateStore();
+  const store = singleMuscleStore();
   const exercise = exercises.wall_slide;
   const input = {
     id: "same", sessionId: "session", startedAt: start.toISOString(),
@@ -284,7 +295,7 @@ test("a retried write is idempotent and a stale plan cannot create a second rati
 
 
 test("cat and cow are separate six-second phases, each with a reusable recording and countdown", () => {
-  const store = migrateStore();
+  const store = singleMuscleStore();
   const exercise = exercises.seated_cat_cow;
   const steps = buildSteps(exercise, schedule(store, exercise, start).dose);
   assert.equal(steps.length, 17);
@@ -299,7 +310,7 @@ test("cat and cow are separate six-second phases, each with a reusable recording
 });
 
 test("bilateral work is separated by a timed transition", () => {
-  const store = migrateStore();
+  const store = singleMuscleStore();
   for (const id of ["serratus_punch", "wall_slide", "band_curl"]) {
     const exercise = exercises[id];
     const { dose } = schedule(store, exercise, start);
@@ -392,11 +403,8 @@ test("biceps side changes last ten seconds independently of the rest between set
 
 const triceps = exercises.band_triceps_pushdown;
 const curl = exercises.band_curl;
-function enabledTriceps() {
-  const store = migrateStore({}, start);
-  enableExercise(store, triceps.id, { medicalCleared: true, equipmentSafe: true }, start);
-  pauseExercise(store, curl.id, start);
-  return store;
+function tricepsStore() {
+  return singleMuscleStore(triceps.id);
 }
 function recoveredSubmit(store, time, readyToProgress = true) {
   const { id } = submit(store, triceps, time);
@@ -406,22 +414,18 @@ function recoveredSubmit(store, time, readyToProgress = true) {
   return { id, change, date: schedule(store, triceps, recoveredAt).next };
 }
 
-test("triceps starts disabled and requires both explicit activation confirmations", () => {
+test("triceps needs no activation record and automatically follows the first curl", () => {
   const store = migrateStore({}, start);
   const state = store.exercises[triceps.id];
   assert.equal(EXERCISES.length, 8);
-  assert.equal(state.enabled, false);
-  assert.equal(schedule(store, triceps, start).due, false);
-  for (const confirmation of [{}, { medicalCleared: true }, { equipmentSafe: true }]) {
-    assert.throws(() => enableExercise(store, triceps.id, confirmation, start), /确认/);
-    assert.equal(state.enabled, false);
-  }
-  enableExercise(store, triceps.id, { medicalCleared: true, equipmentSafe: true }, start);
-  assert.equal(state.enabled, true);
+  assert.equal("enabled" in state, false);
+  assert.equal("activationConfirmation" in state, false);
   assert.equal(state.level, 1);
   assert.equal(state.weeklySets, 2);
-  assert.equal(enableExercise(store, triceps.id, { medicalCleared: true, equipmentSafe: true }, start), null);
-  assert.equal(store.changes.length, 1);
+  assert.equal(schedule(store, triceps, start).deferred, true);
+  submit(store, curl, start);
+  assert.equal(schedule(store, triceps, addDays(start, 1)).due, true);
+  assert.deepEqual(store.changes, []);
 });
 
 test("triceps L1 and L2 preserve full-side ordering, exact timing and custom return cues", () => {
@@ -446,7 +450,7 @@ test("triceps L1 and L2 preserve full-side ordering, exact timing and custom ret
 });
 
 test("triceps requires next-day recovery and readiness before doubling L1 volume", () => {
-  const store = enabledTriceps();
+  const store = tricepsStore();
   let date = start;
   for (let count = 0; count < 2; count += 1) date = recoveredSubmit(store, date).date;
   const { id } = submit(store, triceps, date);
@@ -466,7 +470,7 @@ test("triceps requires next-day recovery and readiness before doubling L1 volume
 });
 
 test("triceps progresses independently through L10 then maintains fixed frequency and resistance", () => {
-  const store = enabledTriceps();
+  const store = tricepsStore();
   let date = start;
   const expected = [[2,8],[4,8],[4,9],[4,10],[4,11],[4,12],[4,13],[4,14],[5,14],[6,14]];
   for (let level = 1; level <= 10; level += 1) {
@@ -487,7 +491,7 @@ test("triceps progresses independently through L10 then maintains fixed frequenc
 });
 
 test("worsened triceps recovery pauses only that exercise and cannot be erased by undoing its rating", () => {
-  const store = enabledTriceps();
+  const store = tricepsStore();
   const { id } = submit(store, triceps, start);
   confirmRecovery(store, triceps.id, id, { outcome: "worse" }, addDays(start, 1));
   assert.equal(store.exercises[triceps.id].status, "paused");
@@ -501,7 +505,7 @@ test("worsened triceps recovery pauses only that exercise and cannot be erased b
 });
 
 test("triceps negative, incomplete and skip feedback do not progress, and correction keeps recovery timing", () => {
-  let store = enabledTriceps();
+  let store = tricepsStore();
   submit(store, triceps, start, null, { attempted: false, completed: false });
   assert.equal(schedule(store, triceps, start).due, true);
   assert.equal(pendingRecovery(store, triceps.id), null);
@@ -523,7 +527,7 @@ test("triceps negative, incomplete and skip feedback do not progress, and correc
 });
 
 test("undoing a triceps progression restores its exact dose and history corrections do not consume another day", () => {
-  const store = enabledTriceps();
+  const store = tricepsStore();
   let date = start;
   for (let count = 0; count < 2; count += 1) date = recoveredSubmit(store, date).date;
   const result = recoveredSubmit(store, date);
@@ -544,7 +548,6 @@ test("undoing a triceps progression restores its exact dose and history correcti
 
 test("muscle conflicts defer without records or slot changes, and anchor the next plan to actual training", () => {
   let store = migrateStore({}, start);
-  enableExercise(store, triceps.id, { medicalCleared: true, equipmentSafe: true }, start);
   const before = JSON.stringify(store);
   assert.equal(schedule(store, curl, start).due, true);
   assert.equal(schedule(store, triceps, start).deferred, true);
@@ -568,7 +571,7 @@ test("muscle conflicts defer without records or slot changes, and anchor the nex
 });
 
 test("an earlier overdue triceps wins over curl, even when curl advances to three weekly days", () => {
-  const store = enabledTriceps();
+  const store = tricepsStore();
   resumeExercise(store, curl.id, addDays(start, 1));
   store.exercises[curl.id].availableSince = addDays(start, 1).toISOString();
   store.exercises[curl.id].daysPerWeek = 3;
@@ -582,12 +585,10 @@ test("an earlier overdue triceps wins over curl, even when curl advances to thre
   assert.equal(schedule(store, curl, nextDay).due, false);
 });
 
-test("muscle save validation rejects disabled, conflicting, stale, cross-day and duplicate plans", () => {
+test("muscle save validation rejects conflicting, stale, cross-day and duplicate plans", () => {
   const store = migrateStore({}, start);
   const input = exercise => ({ id: String(++serial), sessionId: String(serial), startedAt: start.toISOString(),
     attempted: true, completed: true, feedback: "+", dose: schedule(store, exercise, start).dose });
-  assert.throws(() => saveTraining(store, triceps.id, input(triceps), start), /计划已更新/);
-  enableExercise(store, triceps.id, { medicalCleared: true, equipmentSafe: true }, start);
   const stale = input(triceps);
   assert.throws(() => saveTraining(store, triceps.id, stale, start), /计划已更新/);
   const first = input(curl);
@@ -601,19 +602,15 @@ test("muscle save validation rejects disabled, conflicting, stale, cross-day and
   assert.equal(reloaded.sessions.flatMap(session => session.records).length, 2);
 });
 
-test("manual travel pauses retain levels and streaks without generating missed workouts", () => {
-  const store = enabledTriceps();
-  const result = recoveredSubmit(store, start);
+test("missed training rolls forward without a manual resume or invented workouts", () => {
+  const store = tricepsStore();
+  recoveredSubmit(store, start);
   const state = store.exercises[triceps.id];
-  const count = store.sessions.length;
-  pauseExercise(store, triceps.id, result.date);
-  assert.equal(state.positiveStreak, 1);
-  assert.equal(schedule(store, triceps, addDays(start, 60)).due, false);
-  resumeExercise(store, triceps.id, addDays(start, 60));
+  const before = structuredClone(store);
+  assert.equal(schedule(store, triceps, addDays(start, 60)).due, true);
   assert.equal(state.level, 1);
   assert.equal(state.positiveStreak, 1);
-  assert.equal(store.sessions.length, count);
-  assert.equal(schedule(store, triceps, addDays(start, 60)).due, true);
+  assert.deepEqual(store, before);
 });
 
 test("v5 migration preserves independent curl state, records, undo data and app storage key", () => {
@@ -628,13 +625,13 @@ test("v5 migration preserves independent curl state, records, undo data and app 
   assert.deepEqual(migrated.exercises[curl.id], before.exercises[curl.id]);
   assert.deepEqual(migrated.undo, before.undo);
   assert.deepEqual(migrated.sessions, before.sessions);
-  assert.equal(migrated.exercises[triceps.id].enabled, false);
+  assert.equal("enabled" in migrated.exercises[triceps.id], false);
   assert.equal(migrated.exercises[triceps.id].level, 1);
   assert.equal(migrateStore(migrated).changes.length, previous.changes.length);
 });
 
 test("recovery becomes confirmable after local midnight while muscle recovery still uses elapsed hours", () => {
-  const store = enabledTriceps();
+  const store = tricepsStore();
   const late = new Date(2026, 1, 1, 23, 55);
   const { id } = submit(store, triceps, late);
   const early = new Date(2026, 1, 2, 0, 5);
@@ -648,11 +645,38 @@ test("recovery becomes confirmable after local midnight while muscle recovery st
 
 test("an incomplete attempted muscle session uses today's quota without awarding progression", () => {
   const store = migrateStore({}, start);
-  enableExercise(store, triceps.id, { medicalCleared: true, equipmentSafe: true }, start);
   submit(store, curl, start, null, { completed: false, attempted: true });
   const loaded = migrateStore(JSON.parse(JSON.stringify(store)), start);
   assert.equal(schedule(loaded, triceps, start).deferred, true);
   assert.equal(loaded.exercises[curl.id].positiveStreak, 0);
   assert.equal(loaded.exercises[curl.id].level, 1);
   assert.equal(schedule(loaded, triceps, addDays(start, 1)).due, true);
+});
+
+test("v6 off switches and manual pauses are retired without altering doses, history or undo", () => {
+  const previous = migrateStore({}, start);
+  previous.version = 6;
+  const state = previous.exercises[triceps.id];
+  Object.assign(state, { enabled: false, activationConfirmation: { medicalCleared: true }, level: 5, reps: 11 });
+  const curlState = previous.exercises[curl.id];
+  curlState.status = "paused";
+  curlState.lastChange = { type: "manualPause", before: { status: "active" } };
+  previous.undo[triceps.id] = { recordId: "old", before: structuredClone(state) };
+  const before = structuredClone(previous);
+  const store = migrateStore(previous, addDays(start, 1));
+  assert.equal(store.version, 7);
+  for (const state of [...Object.values(store.exercises), store.undo[triceps.id].before]) {
+    assert.equal("enabled" in state, false);
+    assert.equal("activationConfirmation" in state, false);
+  }
+  assert.equal(store.exercises[curl.id].status, "active");
+  assert.equal(store.exercises[triceps.id].level, 5);
+  assert.equal(store.exercises[triceps.id].reps, 11);
+  assert.deepEqual(store.sessions, before.sessions);
+  assert.deepEqual(store.changes, before.changes);
+  assert.deepEqual(previous, before);
+  assert.deepEqual(migrateStore(store), store);
+  const feedbackPaused = structuredClone(previous);
+  feedbackPaused.exercises[curl.id].lastChange = { type: "paused" };
+  assert.equal(migrateStore(feedbackPaused).exercises[curl.id].status, "paused");
 });

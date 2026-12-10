@@ -118,7 +118,7 @@ def test_one_workout_starts_six_or_seven_exercises_with_formal_curl_last(exercis
     curl = page.locator('[data-exercise="band_curl"]')
     expect(curl).to_contain_text("每侧 2 组 × 8 次")
     expect(curl.get_by_role("button", name="开始引导")).to_have_count(0)
-    expect(curl.get_by_role("button", name="暂停计划")).to_have_count(1)
+    expect(curl.locator("button")).to_have_count(0)
 
     start = page.locator("#start-button")
     skip = page.locator("#skip-exercise-button")
@@ -136,7 +136,7 @@ def test_one_workout_starts_six_or_seven_exercises_with_formal_curl_last(exercis
     page.locator('[value="+"]').click()
     page.locator("#done-button").click()
 
-    for day, count in [(3, 6), (5, 7)]:
+    for day, count in [(3, 7), (5, 7)]:
         page.clock.set_system_time(datetime(2026, 2, day, 12, 5, tzinfo=timezone.utc))
         page.reload()
         expect(start).to_contain_text(f"{count} 个动作")
@@ -172,7 +172,7 @@ def test_archived_exercise_is_migrated_and_visible_in_history(exercise_page):
     expect(history).to_contain_text("保持 45 秒")
     expect(history).to_contain_text("没问题")
     page.wait_for_function(
-        """() => JSON.parse(localStorage.getItem("fengdock.exercises.v1")).version === 6"""
+        """() => JSON.parse(localStorage.getItem("fengdock.exercises.v1")).version === 7"""
     )
 
 
@@ -416,19 +416,15 @@ def finish_daily_muscle(page, name):
 
 
 @pytest.mark.e2e
-def test_triceps_activation_staggers_muscles_and_uses_exact_guide(exercise_page):
+def test_triceps_is_automatic_and_staggers_muscles_with_exact_guide(exercise_page):
     page = exercise_page
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto("http://localhost/exercises/")
     triceps = page.locator('[data-exercise="band_triceps_pushdown"]')
-    expect(triceps).to_contain_text("候选动作 · 尚未启用")
-    expect(page.locator('[data-due="true"]')).to_have_count(7)
-    page.once("dialog", lambda dialog: dialog.dismiss())
-    triceps.get_by_role("button", name="启用候选动作").click()
-    expect(triceps).to_contain_text("尚未启用")
-    page.once("dialog", lambda dialog: dialog.accept())
-    triceps.get_by_role("button", name="启用候选动作").click()
+    expect(page.locator("#plan-list")).not_to_contain_text("候选动作")
+    expect(page.get_by_role("button", name="启用候选动作")).to_have_count(0)
+    expect(page.get_by_role("button", name="暂停计划")).to_have_count(0)
     expect(triceps).to_contain_text("顺延")
     expect(triceps.get_by_role("button", name="开始引导")).to_have_count(0)
     expect(page.locator('[data-due="true"]')).to_have_count(7)
@@ -473,25 +469,23 @@ def test_triceps_readiness_can_keep_l1_after_three_recovered_positives(exercise_
     page = exercise_page
     page.goto("http://localhost/exercises/")
     triceps = page.locator('[data-exercise="band_triceps_pushdown"]')
-    page.once("dialog", lambda dialog: dialog.accept())
-    triceps.get_by_role("button", name="启用候选动作").click()
-    curl = page.locator('[data-exercise="band_curl"]')
-    curl.get_by_role("button", name="暂停计划").click()
-    expect(curl).to_contain_text("已暂停")
-    for index, (training_day, recovery_day) in enumerate([(1, 2), (4, 5), (8, 9), (11, 12)]):
+    for index, (curl_day, training_day, recovery_day) in enumerate([(1, 2, 3), (4, 5, 6), (8, 9, 10), (11, 12, 13)]):
+        page.clock.set_system_time(datetime(2026, 2, curl_day, 12, 10 * (index + 1), tzinfo=timezone.utc))
+        page.reload()
+        finish_daily_muscle(page, "坐姿弹力带弯举")
         page.clock.set_system_time(datetime(2026, 2, training_day, 12, 10 * (index + 1), tzinfo=timezone.utc))
         page.reload()
         finish_daily_muscle(page, "坐姿单臂弹力带下压")
         expect(triceps.locator(".level-chip")).to_have_text("L1")
         page.clock.set_system_time(datetime(2026, 2, recovery_day, 12, tzinfo=timezone.utc))
         page.reload()
-        if training_day == 8:
+        if training_day == 9:
             page.once("dialog", lambda dialog: dialog.dismiss())
-        elif training_day == 11:
+        elif training_day == 12:
             page.once("dialog", lambda dialog: dialog.accept())
         triceps.get_by_role("button", name="恢复无加重").click()
         expect(triceps.get_by_role("button", name="恢复无加重")).to_have_count(0)
-        expect(triceps.locator(".level-chip")).to_have_text("L2" if training_day == 11 else "L1")
+        expect(triceps.locator(".level-chip")).to_have_text("L2" if training_day == 12 else "L1")
     expect(triceps).to_contain_text("每侧 2 组 × 8 次")
     page.locator("#history-button").click()
     page.get_by_role("button", name="撤销反馈").first.click()
@@ -527,3 +521,34 @@ def test_concurrent_muscle_workouts_cannot_save_twice(exercise_page):
         assert len([record for record in records if record["exercise_id"] == "band_curl"]) == 1
     finally:
         other.close()
+
+
+@pytest.mark.e2e
+def test_v6_disabled_exercises_migrate_into_automatic_schedule(exercise_page):
+    page = exercise_page
+    page.add_init_script("""(() => {
+        if (localStorage.getItem("fengdock.exercises.v1")) return;
+        localStorage.setItem("fengdock.exercises.v1", JSON.stringify({
+            version: 6,
+            exercises: {
+                band_curl: {status: "paused", lastChange: {type: "manualPause", before: {status: "active"}}},
+                band_triceps_pushdown: {enabled: false, level: 4, reps: 10}
+            },
+            sessions: []
+        }));
+    })();""")
+    page.goto("http://localhost/exercises/")
+    expect(page.get_by_role("button", name="启用候选动作")).to_have_count(0)
+    expect(page.get_by_role("button", name="暂停计划")).to_have_count(0)
+    expect(page.get_by_role("button", name="恢复动作")).to_have_count(0)
+    expect(page.locator('[data-exercise="band_curl"]')).to_have_attribute("data-due", "true")
+    triceps = page.locator('[data-exercise="band_triceps_pushdown"]')
+    expect(triceps.locator(".level-chip")).to_have_text("L4")
+    expect(triceps).to_contain_text("每侧 1 组 × 10 次")
+    finish_daily_muscle(page, "坐姿弹力带弯举")
+    page.clock.set_system_time(datetime(2026, 2, 2, 12, tzinfo=timezone.utc))
+    page.reload()
+    expect(triceps).to_have_attribute("data-due", "true")
+    expect(triceps.locator("button")).to_have_count(0)
+    assert page.evaluate('JSON.parse(localStorage.getItem("fengdock.exercises.v1")).version') == 7
+    assert page.evaluate('!("enabled" in JSON.parse(localStorage.getItem("fengdock.exercises.v1")).exercises.band_triceps_pushdown)')
