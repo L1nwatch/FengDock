@@ -139,6 +139,10 @@ http://vultr.tailde302.ts.net {
     @legacy_exercises path /tools/exercises /tools/exercises/ /tools/exercises.html
     redir @legacy_exercises /exercises/ 308
 
+    handle /exercises/api/completions {
+        reverse_proxy backend:8001
+    }
+
     handle_path /exercises/* {
         root * /srv/www/exercises
         try_files {path} {path}/index.html /index.html
