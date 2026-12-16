@@ -24,12 +24,14 @@ from fastapi import FastAPI
 import uvicorn
 from app.db import Base, engine, SessionLocal
 from app.models import TodoListCache, TodoTaskCache
-from app import routes_todo
+from app import routes_exercises, routes_todo
+from app.config import get_settings
 class Clock(datetime):
     @classmethod
     def now(cls, tz=None):
         return datetime(2026,12,6,19,45,tzinfo=timezone.utc).astimezone(tz)
 routes_todo.datetime = Clock
+routes_exercises.datetime = Clock
 Base.metadata.create_all(engine)
 with SessionLocal() as db:
     list_id = "AQMk" + "y" * 96 + "AA=="
@@ -45,6 +47,10 @@ with SessionLocal() as db:
     db.commit()
 app=FastAPI()
 app.include_router(routes_todo.router)
+app.include_router(routes_exercises.router)
+get_settings().exercise_daily_list_id = list_id
+get_settings().exercise_daily_title = "Daily rehab"
+app.dependency_overrides[routes_exercises.require_exercise_access] = lambda: None
 @app.get("/health")
 def health(): return {"ok":True}
 uvicorn.run(app,host="127.0.0.1",port=int(sys.argv[1]),log_level="warning")
@@ -159,3 +165,30 @@ def test_web_created_and_updated_recurring_instances_appear_in_mcp(todo_workflow
     assert call("complete_todo", args)["next_task"] == done["next_task"]
     readback = call("search_todos", args)["items"][0]
     assert readback["status"] == "completed" and readback["completedDate"] == "2026-12-06"
+
+
+def test_exercise_sync_completes_daily_once_and_mcp_reads_the_same_receipt(todo_workflow):
+    from concurrent.futures import ThreadPoolExecutor
+
+    web, call = todo_workflow
+    web.post(f"/api/todo/lists/{LEGACY_LIST}/tasks", json={
+        "title": "Daily rehab", "dueDateTime": {"dateTime": "2026-12-04T18:00:00Z", "timeZone": "UTC"},
+        "recurrence": {"pattern": {"type": "daily", "interval": 1}, "range": {"type": "noEnd"}},
+        "extensions": {"triggerRef": "date:daily"},
+    }).raise_for_status()
+    query = {"start_date": "2026-12-06", "end_date": "2026-12-06"}
+    assert call("list_exercise_completions", query)["count"] == 0
+    payload = {"day": "2026-12-06", "routine": "back_rehab", "completed": True}
+    expected = {**payload, "daily_status": "completed"}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        replies = list(pool.map(lambda _: web.post("/exercises/api/completions", json=payload), range(4)))
+    assert all(r.raise_for_status().json() == expected for r in replies)
+    assert call("list_exercise_completions", query) == {
+        "timezone": "America/Toronto", "count": 1, "items": [expected],
+    }
+    assert call("list_exercise_completions", {**query, "end_date": "2026-12-07"})["count"] == 1
+    assert call("list_exercise_completions", {"start_date": "2026-12-07", "end_date": "2026-12-07"})["count"] == 0
+    tasks = call("search_todos", {"query": "Daily rehab", "title_only": True})["items"]
+    assert sorted((t["status"], t["plannedDate"]) for t in tasks) == [
+        ("completed", "2026-12-04"), ("notStarted", "2026-12-07"),
+    ]

@@ -39,6 +39,7 @@
             <button id="start-button" class="primary-button" type="button">
                 <span>开始今日训练</span><span aria-hidden="true">→</span>
             </button>
+            <p id="daily-sync" class="last-session-note" role="status" hidden></p>
             <div id="plan-list"></div>
             <p id="last-session-note" class="last-session-note"></p>
         </section>
@@ -110,6 +111,7 @@
     <section id="summary-view" class="view summary-view" aria-labelledby="summary-title" hidden>
         <h1 id="summary-title">已记录。<br>下次继续。</h1>
         <p id="summary-copy" class="summary-copy"></p>
+        <p id="summary-sync" class="last-session-note" role="status" hidden></p>
         <div id="adjustment-list" class="adjustment-list"></div>
         <button id="done-button" class="primary-button" type="button"><span>回到今日计划</span><span aria-hidden="true">⌂</span></button>
     </section>
@@ -122,8 +124,8 @@
     </div>
     <div id="history-content" class="history-content"></div>
     <div class="dialog-footer">
-        <p>记录只保存在当前设备的浏览器中。</p>
-        <button id="reset-data-button" class="danger-button" type="button">清除全部记录与等级</button>
+        <p>动作和反馈仅保存在本机。腰背训练只同步日期、训练类型和完成状态。清除本机记录不会撤销已同步的打卡。</p>
+        <button id="reset-data-button" class="danger-button" type="button">清除本机记录与等级</button>
     </div>
 </dialog>
 
@@ -138,7 +140,7 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <div data-shared-footer></div>
-<script src="/static/exercises/app.js?v=10" type="module"></script>
+<script src="/static/exercises/app.js?v=11" type="module"></script>
 <script src="/static/common/footer.js" type="module"></script>
 </body>
 </html>

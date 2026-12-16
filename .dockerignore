@@ -1,5 +1,6 @@
 .git
 .venv
+.env.exercise
 __pycache__
 old_blog_source
 data

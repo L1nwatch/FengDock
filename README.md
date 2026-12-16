@@ -110,6 +110,28 @@ No extra registry credentials are required; the workflow logs into GHCR with `GI
 - `deploy/Caddyfile` proxies `/api/*` requests to the FastAPI container (`backend:8000`) and serves `index.html` plus `/static/**` directly.
 - Update `DOMAIN` and `CADDY_GLOBAL_OPTIONS` (for contact email) via environment variables.
 
+## Exercise sync
+
+The Exercise page queues a completion when a session ends with some back work,
+including an early finish or a single recorded back exercise. Skipping every movement
+does not count. The browser sends only the Toronto day, `back_rehab` and `completed: true`.
+Feedback, doses and movement history remain local. Old sessions are never scanned for upload.
+The queue retries on reconnect, page load and while the page is visible.
+
+Protect `/exercises/*` with Cloudflare Access. Set the following values in the optional
+private file `.env.exercise` next to the production Compose file before deploying.
+
+- `EXERCISE_ACCESS_ISSUER` holds the Access team URL, including `https://`.
+- `EXERCISE_ACCESS_AUDIENCE` holds the Access application's audience tag.
+- `EXERCISE_DAILY_LIST_ID` and `EXERCISE_DAILY_TITLE` select one specific daily series.
+
+The read-only MCP tool `list_exercise_completions` takes `start_date` and `end_date`
+as inclusive Toronto dates up to 366 days apart including both endpoints.
+Its entries include the Daily result at sync time. `completed` and `already_completed`
+mean the Daily was checked. `unmatched`, `ambiguous`, `not_due` and `past_date`
+leave tasks untouched. A delayed upload is recorded on its original date.
+An empty result means there was no synced receipt for those dates.
+
 ## ChatGPT MCP
 
 The deployment exposes a Streamable HTTP MCP server at `https://watch0.top/mcp`. It uses OAuth 2.1

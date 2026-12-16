@@ -188,8 +188,9 @@ def test_oauth_pkce_flow_issues_access_and_refresh_tokens(tmp_path, monkeypatch)
         )
         assert listed.status_code == 200, listed.text
         tools = listed.json()["result"]["tools"]
-        assert len(tools) == 36
+        assert len(tools) == 37
         assert {tool["name"] for tool in tools} >= {
+            "list_exercise_completions",
             "search_todos",
             "create_todo",
             "update_todo",

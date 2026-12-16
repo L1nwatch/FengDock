@@ -89,7 +89,8 @@ mcp = FastMCP(
     name="FengDock",
     instructions=(
         "Read access to the owner's TriggerToDo planning data, Fire personal finance data, and "
-        "Conclusion decision knowledge base. Use create_todo, update_todo, and complete_todo for ordinary "
+        "Conclusion decision knowledge base. Use list_exercise_completions to check synced rehab days. "
+        "Use create_todo, update_todo, and complete_todo for ordinary "
         "TriggerToDo tasks, including dates and recurrence. Use list_todo_lists and search_todos to find or "
         "verify tasks. Date triggers control Today visibility and do not send notifications. "
         "Use list_milestones to find milestone IDs and the milestone write tools to create, update, or "
@@ -795,6 +796,24 @@ async def manage_scrum_items(
         "POST", f"/internal/scrums/{scrum_id}/items", payload.model_dump(mode="json", exclude_unset=True)
     )
     return ScrumItemBatchResult.model_validate(data)
+
+
+@mcp.tool(annotations=read_only)
+async def list_exercise_completions(start_date: ScrumDate, end_date: ScrumDate) -> dict[str, Any]:
+    """List synced Exercise back rehab days and the automatic Daily result in America/Toronto.
+
+    Pass inclusive YYYY-MM-DD dates, up to 366 days. Use the same date twice for one day.
+    Skipped movements are allowed. An absent day means no synced receipt, including before
+    sync was enabled or while offline. Never infer missed exercises or re-complete a Todo.
+    """
+    if not 0 <= (end_date - start_date).days < 366:
+        raise ToolError("Expected an inclusive range of 1 to 366 days")
+    data = await _get_json(TRIGGER_URL, "/internal/exercise-completions", {
+        "start_date": start_date.isoformat(), "end_date": end_date.isoformat(),
+    })
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list) or data.get("count") != len(data["items"]):
+        raise ToolError("Exercise completion data is unavailable")
+    return data
 
 
 @mcp.tool(annotations=read_only)

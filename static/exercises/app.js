@@ -1,6 +1,7 @@
 import { EXERCISES, GROUPS, POSITIONS } from "./config.mjs?v=10";
 import { buildSteps } from "./guide.mjs?v=9";
 import { createGuideAudio } from "./audio.mjs?v=7";
+import { queueRehab, syncRehab, rehabStatus } from "./sync.mjs?v=1";
 import {
   STORAGE_KEY, FEEDBACK_LABELS, migrateStore, schedule, saveTraining,
   undoFeedback, resumeExercise, updateResistance, eligibleStreak, canReplaceFeedback, replaceFeedback,
@@ -42,6 +43,8 @@ const elements = {
   feedbackProgress: document.getElementById("feedback-progress"),
   feedbackExercise: document.getElementById("feedback-exercise"),
   summaryCopy: document.getElementById("summary-copy"),
+  summarySync: document.getElementById("summary-sync"),
+  dailySync: document.getElementById("daily-sync"),
   adjustmentList: document.getElementById("adjustment-list"),
   doneButton: document.getElementById("done-button"),
   historyDialog: document.getElementById("history-dialog"),
@@ -275,8 +278,22 @@ function renderHome() {
     section.append(list);
     return section;
   }));
-  elements.lastSessionNote.textContent = "可以按需跳过动作。";
+  elements.lastSessionNote.textContent = "可以按需跳过动作。练过腰背后，结束训练会自动勾选当天的 Daily。";
+  renderSync();
   updateVoiceButton();
+}
+
+function renderSync() {
+  const status = rehabStatus(store, new Date());
+  for (const message of [elements.dailySync, elements.summarySync]) {
+    message.textContent = status;
+    message.hidden = !status;
+  }
+}
+
+function flushRehab() {
+  if (!store.pendingRehabDays?.length) return;
+  syncRehab(store.pendingRehabDays, updateStore).then(renderSync).catch(displayError);
 }
 
 function newId() {
@@ -548,7 +565,10 @@ async function closeSession(status) {
     if (!session) return;
     session.status = status;
     session.completedAt = status === "completed" ? now.toISOString() : null;
+    queueRehab(next, current, now);
   });
+  renderSync();
+  flushRehab();
 }
 
 async function finishWorkout() {
@@ -774,7 +794,7 @@ elements.historyDialog.addEventListener("click", (event) => {
   if (event.target === elements.historyDialog) elements.historyDialog.close();
 });
 elements.resetDataButton.addEventListener("click", async () => {
-  if (!window.confirm("确定清除全部训练记录与等级？此操作无法撤销。")) return;
+  if (!window.confirm("确定清除本机训练记录、等级和待同步打卡？已同步的打卡会保留。")) return;
   try {
     await updateStore((next) => {
       for (const key of Object.keys(next)) delete next[key];
@@ -792,7 +812,9 @@ document.addEventListener("visibilitychange", () => {
   if (store.voiceEnabled) guideAudio.recover();
   if (workout && !views.workout.hidden && !wakeLock) requestWakeLock();
   if (!views.home.hidden && refreshStore()) renderHome();
+  flushRehab();
 });
+window.addEventListener("online", flushRehab);
 for (const event of ["focus", "pageshow"]) {
   window.addEventListener(event, () => {
     if (store.voiceEnabled) guideAudio.recover();
@@ -823,6 +845,7 @@ window.addEventListener("storage", (event) => {
 });
 window.setInterval(() => {
   if (!views.home.hidden && !document.hidden) renderHome();
+  if (!document.hidden) flushRehab();
 }, 60_000);
 window.addEventListener("beforeunload", () => {
   clearTimer();
@@ -838,4 +861,5 @@ if (refreshStore()) {
 }
 showView("home");
 renderHome();
+flushRehab();
 if (store.voiceEnabled) guideAudio.preload();

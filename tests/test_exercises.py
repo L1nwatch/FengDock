@@ -552,3 +552,80 @@ def test_v6_disabled_exercises_migrate_into_automatic_schedule(exercise_page):
     expect(triceps.locator("button")).to_have_count(0)
     assert page.evaluate('JSON.parse(localStorage.getItem("fengdock.exercises.v1")).version') == 7
     assert page.evaluate('!("enabled" in JSON.parse(localStorage.getItem("fengdock.exercises.v1")).exercises.band_triceps_pushdown)')
+
+
+@pytest.mark.e2e
+def test_rehab_skips_are_allowed_and_only_one_daily_receipt_leaves_the_browser(exercise_page):
+    page = exercise_page
+    requests = []
+
+    def sync(route):
+        assert route.request.method == "POST"
+        data = route.request.post_data_json
+        requests.append(data)
+        route.fulfill(json={**data, "daily_status": "completed"})
+
+    page.route("**/exercises/api/completions", sync)
+    page.goto("http://localhost/exercises/")
+    page.locator("#voice-toggle").click()
+    page.locator("#start-button").click()
+    page.locator("#skip-exercise-button").click()
+    expect(page.locator("#exercise-name")).to_contain_text("Glute Bridge")
+    page.locator("#complete-exercise").click()
+    page.locator('[value="+"]').click()
+    expect(page.locator("#exercise-name")).to_contain_text("Supine March")
+    assert requests == []
+    page.locator("#exit-workout").click()
+    page.locator("#confirm-exit").click()
+    expect(page.locator("#daily-sync")).to_contain_text("Daily 已勾选")
+    page.locator('[data-exercise="seated_cat_cow"]').get_by_role("button", name="已完成", exact=True).click()
+    page.locator('[value="+"]').click()
+    expect(page.locator("#summary-sync")).to_contain_text("Daily 已勾选")
+    page.reload()
+    expect(page.locator("#daily-sync")).to_contain_text("Daily 已勾选")
+    assert requests == [{"day": "2026-02-01", "routine": "back_rehab", "completed": True}]
+
+
+@pytest.mark.e2e
+def test_rehab_outbox_preserves_toronto_day_through_offline_reload(exercise_page):
+    page = exercise_page
+    requests = []
+
+    def sync(route):
+        data = route.request.post_data_json
+        requests.append(data)
+        if len(requests) == 1:
+            route.abort()
+        else:
+            route.fulfill(json={**data, "daily_status": "past_date"})
+
+    page.route("**/exercises/api/completions", sync)
+    page.clock.set_system_time(datetime(2026, 2, 2, 2, tzinfo=timezone.utc))
+    page.goto("http://localhost/exercises/")
+    page.locator("#voice-toggle").click()
+    page.locator('[data-exercise="glute_bridge"]').get_by_role("button", name="已完成", exact=True).click()
+    with page.expect_event("requestfailed", predicate=lambda request: request.url.endswith("/exercises/api/completions")):
+        page.locator('[value="+"]').click()
+    expect(page.locator("#summary-sync")).to_contain_text("等待自动同步")
+    page.clock.set_system_time(datetime(2026, 2, 2, 12, tzinfo=timezone.utc))
+    page.reload()
+    page.wait_for_function('JSON.parse(localStorage.getItem("fengdock.exercises.v1")).pendingRehabDays.length === 0')
+    expect(page.locator("#daily-sync")).to_be_hidden()
+    assert requests == [{"day": "2026-02-01", "routine": "back_rehab", "completed": True}] * 2
+
+
+@pytest.mark.e2e
+def test_skipping_every_exercise_does_not_sync(exercise_page):
+    page = exercise_page
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    page.goto("http://localhost/exercises/")
+    page.locator("#voice-toggle").click()
+    page.locator("#start-button").click()
+    count = int(page.locator("#exercise-position").inner_text().split("/")[-1])
+    for index in range(count):
+        expect(page.locator("#exercise-position")).to_have_text(f"{index + 1} / {count}")
+        page.locator("#skip-exercise-button").click()
+    expect(page.locator("#summary-view")).to_be_visible()
+    assert not any(url.endswith("/exercises/api/completions") for url in requests)
+    assert not page.evaluate('JSON.parse(localStorage.getItem("fengdock.exercises.v1")).pendingRehabDays')

@@ -2,6 +2,9 @@ services:
   backend:
     image: ${GHCR_IMAGE}
     restart: unless-stopped
+    env_file:
+      - path: ./.env.exercise
+        required: false
     environment:
       LINK_CHECK_INTERVAL_MINUTES: ${LINK_CHECK_INTERVAL_MINUTES:-30}
       # TriggerToDo backend DB path (fixed runtime file in container).
