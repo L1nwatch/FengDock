@@ -144,7 +144,8 @@ Use `create_scrum`, `update_scrum`, and `manage_scrum_items` to manage TriggerTo
 Fire exposes `get_finance_overview`, `get_investments` and `get_portfolio` for reading.
 Use `record_portfolio_trade` to preview or book an already completed Stock or ETF fill
 against the CURRENT portfolio. Keep existing asset names such as `WS-TFSA-VFV`
-and `WS-TFSA-CASH`. The matching prefix identifies the account automatically.
+and `WS-TFSA-CASH`. Copy the full names into `holding_name` and `cash_name`.
+Fire ignores letter case only. No account setup or name change is required.
 See the [Fire MCP contract and deployment guide](docs/portfolio-mcp.md)
 for examples, revisions, idempotency, migration and ChatGPT refresh instructions.
 

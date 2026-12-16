@@ -14,7 +14,7 @@ from vendor.fire.app import db, main as fire
 
 
 FILL = {
-    "account_id": "WS-TFSA", "symbol": "VFV.TO", "side": "BUY", "quantity": 4,
+    "holding_name": "WS-TFSA-VFV", "cash_name": "WS-TFSA-CASH", "side": "BUY", "quantity": 4,
     "average_price": 100.25, "net_amount": 401.00, "currency": "CAD",
     "filled_at": "2026-06-01T10:15:00-04:00", "source": "wealthsimple",
     "idempotency_key": "demo-fill-001", "expected_revision": "r1",
@@ -79,7 +79,8 @@ def test_read_preview_commit_and_stale_web_put(portfolio):
     assert limited["snapshots"][0]["resultInfo"] == {"availableItems": 2, "returnedItems": 1}
     assert call(args={"snapshot_date": "2026-01-01"})["snapshots"] == []
     assert first["snapshots"][0]["items"][0]["holding_id"] == "vfv"
-    assert first["snapshots"][0]["items"][0]["account_id"] == "WS-TFSA"
+    assert "account_id" not in first["snapshots"][0]["items"][0]
+    assert first["snapshots"][0]["items"][0]["name"] == FILL["holding_name"]
 
     post = {**FILL, "dry_run": False}
     for args in (FILL, post):
@@ -113,6 +114,9 @@ def test_read_preview_commit_and_stale_web_put(portfolio):
 def test_mcp_errors_and_decimal_strings(portfolio):
     web, call = portfolio
     for changes, message in [
+        ({"cash_name": None}, "cash_name"),
+        ({"holding_name": "WS-TFSA"}, "exactly one CURRENT holding"),
+        ({"symbol": "VFV"}, "Ticker differs"),
         ({"net_amount": 3000}, "Insufficient cash"),
         ({"side": "SELL", "quantity": 11}, "Insufficient shares"),
         ({"currency": "USD"}, "exactly one CURRENT holding"),
@@ -129,12 +133,11 @@ def test_mcp_errors_and_decimal_strings(portfolio):
 
 def test_name_only_preview_and_post_without_account_id(portfolio):
     web, call = portfolio
-    args = {**FILL, "symbol": "WS-TFSA-VFV"}
-    del args["account_id"]
+    args = {**FILL, "holding_name": "ws-tfsa-vfv", "cash_name": "Ws-Tfsa-Cash"}
     preview = call("record_portfolio_trade", args)
     assert preview["holding_name"] == "WS-TFSA-VFV"
     assert preview["cash_name"] == "WS-TFSA-CASH"
-    assert preview["fill"]["account_id"] == "WS-TFSA"
+    assert "account_id" not in preview["fill"]
     assert preview["fill"]["symbol"] == "VFV.TO"
     commit = call("record_portfolio_trade", {**args, "dry_run": False})
     assert commit["after"] == preview["after"]
@@ -179,9 +182,7 @@ def test_browser_reloads_fill_and_cannot_overwrite_it(portfolio):
         expect(page.get_by_label("Asset", exact=True)).to_have_value("WS-TFSA-VFV")
         expect(page.get_by_label("Account ID", exact=True)).to_have_count(0)
         assert not puts
-        args = {**FILL, "symbol": "WS-TFSA-VFV", "dry_run": False}
-        del args["account_id"]
-        call("record_portfolio_trade", args)
+        call("record_portfolio_trade", {**FILL, "dry_run": False})
         page.get_by_label("Notes", exact=True).fill("stale tab")
         page.get_by_role("button", name="Done").click()
         expect(page.get_by_text("Portfolio changed elsewhere.", exact=False)).to_be_visible()
@@ -198,5 +199,4 @@ def test_browser_reloads_fill_and_cannot_overwrite_it(portfolio):
         assert (holding["id"], holding["totalCost"], holding["notes"]) == ("vfv", "1601", "checked")
         assert cash["amount"] == 1599
         assert holding["account"] == cash["account"] == ""
-        assert holding["account_id"] == cash["account_id"] == "WS-TFSA"
         browser.close()

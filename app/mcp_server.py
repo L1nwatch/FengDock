@@ -887,8 +887,8 @@ async def get_portfolio(
 ) -> dict[str, Any]:
     """Read Fire holdings, defaulting to the latest snapshot. Use CURRENT for trading.
 
-    For a completed fill use the exact Fire name such as WS-TFSA-VFV, currency
-    and revision. The account_id comes from the name prefix or a saved account.
+    For a completed fill, use the full name of each of the two CURRENT rows
+    (holding and cash), currency and revision. The account field may be empty.
     holding_id is stable. totalCost, sharesExact and amountExact are decimal strings.
     unitPrice is the market quote.
     """
@@ -906,7 +906,8 @@ async def get_portfolio(
 
 @mcp.tool(annotations=write_tool.model_copy(update={"idempotentHint": True, "destructiveHint": True}))
 async def record_portfolio_trade(
-    symbol: fire_portfolio.Identifier,
+    holding_name: fire_portfolio.AssetName,
+    cash_name: fire_portfolio.AssetName,
     side: Literal["BUY", "SELL"],
     quantity: fire_portfolio.TradeAmount,
     average_price: fire_portfolio.TradeAmount,
@@ -916,16 +917,16 @@ async def record_portfolio_trade(
     source: fire_portfolio.Identifier,
     idempotency_key: fire_portfolio.Identifier,
     expected_revision: fire_portfolio.Revision,
-    account_id: fire_portfolio.Identifier | None = None,
+    symbol: fire_portfolio.Identifier | None = None,
     dry_run: StrictBool = True,
 ) -> dict[str, Any]:
     """Record one completed fill in CURRENT Fire. Never places orders or reads email.
 
     Requires fengdock:write even for preview. First get_portfolio(snapshot_date="CURRENT").
-    Use the existing Fire asset name (WS-VFV or WS-TFSA-VFV) as symbol, or the
-    exact ticker when unique. account_id is optional. Match one Stock/ETF and
-    its same-currency Cash row (WS-CASH or WS-TFSA-CASH). Never guess between
-    accounts. Confirm the returned holding_name and cash_name before committing.
+    Copy the full name of the Stock/ETF into holding_name and its settlement
+    Cash name into cash_name. Only letter case is ignored. Use the same account
+    and currency. Never derive either name from the other or guess the account.
+    Stop if either is uncertain. Optional symbol verifies the ticker.
     Supply positive quantity, execution average_price and actual positive net_amount
     including fees once. Use the broker as source and one stable key per execution.
     Preview by default. Set dry_run=false to book an authorized fill. Retry uncertain
@@ -937,7 +938,8 @@ async def record_portfolio_trade(
         raise ToolError("Fire writes require an OAuth access token")
     try:
         trade = fire_portfolio.PortfolioTrade(
-            account_id=account_id, symbol=symbol, side=side, quantity=quantity,
+            holding_name=holding_name, cash_name=cash_name,
+            symbol=symbol, side=side, quantity=quantity,
             average_price=average_price, net_amount=net_amount, currency=currency,
             filled_at=filled_at, source=source, idempotency_key=idempotency_key,
             expected_revision=expected_revision, dry_run=dry_run,
