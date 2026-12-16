@@ -143,8 +143,9 @@ Use `create_scrum`, `update_scrum`, and `manage_scrum_items` to manage TriggerTo
 [Scrum MCP contract](docs/scrum-mcp.md) for payloads and examples.
 Fire exposes `get_finance_overview`, `get_investments` and `get_portfolio` for reading.
 Use `record_portfolio_trade` to preview or book an already completed Stock or ETF fill
-against the CURRENT portfolio. Assign the same **Account ID** to the security and
-its settlement cash in Fire first. See the [Fire MCP contract and deployment guide](docs/portfolio-mcp.md)
+against the CURRENT portfolio. Keep existing asset names such as `WS-TFSA-VFV`
+and `WS-TFSA-CASH`. The matching prefix identifies the account automatically.
+See the [Fire MCP contract and deployment guide](docs/portfolio-mcp.md)
 for examples, revisions, idempotency, migration and ChatGPT refresh instructions.
 
 Conclusion exposes these tools.

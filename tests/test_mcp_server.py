@@ -237,6 +237,8 @@ def test_oauth_pkce_flow_issues_access_and_refresh_tokens(tmp_path, monkeypatch)
         assert schemas["search_todos"]["include_details"]["default"] is False
         assert schemas["get_finance_overview"]["months_limit"]["default"] == 1
         assert schemas["record_portfolio_trade"]["dry_run"]["default"] is True
+        trade = next(tool for tool in tools if tool["name"] == "record_portfolio_trade")
+        assert "account_id" not in trade["inputSchema"]["required"]
         assert schemas["get_investments"]["snapshot_limit"]["default"] == 1
         assert schemas["list_conclusions"]["limit"]["default"] == 50
         assert "delete_decision_model" not in schemas

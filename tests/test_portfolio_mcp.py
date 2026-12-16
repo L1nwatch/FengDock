@@ -35,9 +35,9 @@ def portfolio(tmp_path, monkeypatch):
         state["snapshots"].append({
             "id": "today", "date": "CURRENT", "currency": "CAD",
             "items": [
-                {"id": "vfv", "type": "ETF", "account": "WS-TFSA", "symbol": "VFV.TO",
+                {"id": "vfv", "type": "ETF", "name": "WS-TFSA-VFV", "symbol": "VFV.TO",
                  "shares": 10, "costBasis": 120, "unitPrice": 130},
-                {"id": "cash", "type": "Cash", "account": "WS-TFSA", "amount": 2000, "name": "Cash"},
+                {"id": "cash", "type": "Cash", "amount": 2000, "name": "WS-TFSA-CASH"},
             ],
         })
         assert web.put("/api/portfolio", json=state).json() == {"ok": True, "revision": "r1"}
@@ -127,6 +127,22 @@ def test_mcp_errors_and_decimal_strings(portfolio):
     assert receipt["after"]["cash_balance"] == "1998.749999999999"
 
 
+def test_name_only_preview_and_post_without_account_id(portfolio):
+    web, call = portfolio
+    args = {**FILL, "symbol": "WS-TFSA-VFV"}
+    del args["account_id"]
+    preview = call("record_portfolio_trade", args)
+    assert preview["holding_name"] == "WS-TFSA-VFV"
+    assert preview["cash_name"] == "WS-TFSA-CASH"
+    assert preview["fill"]["account_id"] == "WS-TFSA"
+    assert preview["fill"]["symbol"] == "VFV.TO"
+    commit = call("record_portfolio_trade", {**args, "dry_run": False})
+    assert commit["after"] == preview["after"]
+    state = web.get("/api/portfolio").json()
+    assert all(row["account"] == "" for row in state["snapshots"][0]["items"])
+    assert call()["snapshots"][0]["items"] == state["snapshots"][0]["items"]
+
+
 @pytest.mark.e2e
 def test_browser_reloads_fill_and_cannot_overwrite_it(portfolio):
     index = fire.FRONTEND_DIST / "index.html"
@@ -160,9 +176,12 @@ def test_browser_reloads_fill_and_cannot_overwrite_it(portfolio):
         page.route("**/*", intercept)
         page.goto("http://localhost/fire/investment")
         page.get_by_role("button", name="Edit VFV.TO").click()
-        expect(page.get_by_label("Account ID", exact=True)).to_have_value("WS-TFSA")
+        expect(page.get_by_label("Asset", exact=True)).to_have_value("WS-TFSA-VFV")
+        expect(page.get_by_label("Account ID", exact=True)).to_have_count(0)
         assert not puts
-        call("record_portfolio_trade", {**FILL, "dry_run": False})
+        args = {**FILL, "symbol": "WS-TFSA-VFV", "dry_run": False}
+        del args["account_id"]
+        call("record_portfolio_trade", args)
         page.get_by_label("Notes", exact=True).fill("stale tab")
         page.get_by_role("button", name="Done").click()
         expect(page.get_by_text("Portfolio changed elsewhere.", exact=False)).to_be_visible()
@@ -178,4 +197,6 @@ def test_browser_reloads_fill_and_cannot_overwrite_it(portfolio):
         holding, cash = call()["snapshots"][0]["items"]
         assert (holding["id"], holding["totalCost"], holding["notes"]) == ("vfv", "1601", "checked")
         assert cash["amount"] == 1599
+        assert holding["account"] == cash["account"] == ""
+        assert holding["account_id"] == cash["account_id"] == "WS-TFSA"
         browser.close()
