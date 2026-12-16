@@ -54,6 +54,7 @@ def test_mcp_requires_oauth_and_advertises_tool_side_effects(tmp_path, monkeypat
     assert tools
     by_name = {tool.name: tool for tool in tools}
     write_names = {
+        "record_portfolio_trade",
         "create_todo",
         "update_todo",
         "complete_todo",
@@ -79,7 +80,9 @@ def test_mcp_requires_oauth_and_advertises_tool_side_effects(tmp_path, monkeypat
         for name, tool in by_name.items()
         if name not in write_names
     )
+    assert by_name["record_portfolio_trade"].annotations.idempotentHint is True
     assert {tool.name for tool in tools if tool.annotations.destructiveHint} == {
+        "record_portfolio_trade",
         "manage_scrum_items", "update_decision_tree", "delete_decision", "delete_milestone",
     }
 
@@ -125,7 +128,7 @@ def test_oauth_pkce_flow_issues_access_and_refresh_tokens(tmp_path, monkeypatch)
         assert login_page.status_code == 200
         assert 'name="password"' in login_page.text
         assert 'name="username"' not in login_page.text
-        assert "Authorize read access and writes to TriggerToDo, Scrum, and Conclusion" in login_page.text
+        assert "Authorize read access and writes to TriggerToDo, Scrum, Fire Portfolio, and Conclusion" in login_page.text
         assert "form-action 'self' https://chatgpt.com" in login_page.headers["content-security-policy"]
 
         login = client.post(
@@ -185,7 +188,7 @@ def test_oauth_pkce_flow_issues_access_and_refresh_tokens(tmp_path, monkeypatch)
         )
         assert listed.status_code == 200, listed.text
         tools = listed.json()["result"]["tools"]
-        assert len(tools) == 35
+        assert len(tools) == 36
         assert {tool["name"] for tool in tools} >= {
             "search_todos",
             "create_todo",
@@ -195,6 +198,8 @@ def test_oauth_pkce_flow_issues_access_and_refresh_tokens(tmp_path, monkeypatch)
             "update_milestone",
             "delete_milestone",
             "get_finance_overview",
+            "get_portfolio",
+            "record_portfolio_trade",
             "search_conclusions",
             "create_conclusion",
             "update_conclusion",
@@ -230,6 +235,7 @@ def test_oauth_pkce_flow_issues_access_and_refresh_tokens(tmp_path, monkeypatch)
         assert schemas["list_scrums"]["limit"]["default"] == 5
         assert schemas["search_todos"]["include_details"]["default"] is False
         assert schemas["get_finance_overview"]["months_limit"]["default"] == 1
+        assert schemas["record_portfolio_trade"]["dry_run"]["default"] is True
         assert schemas["get_investments"]["snapshot_limit"]["default"] == 1
         assert schemas["list_conclusions"]["limit"]["default"] == 50
         assert "delete_decision_model" not in schemas

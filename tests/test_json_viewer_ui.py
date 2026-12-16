@@ -44,7 +44,7 @@ def base_url():
     thread.join(timeout=5)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def browser_context():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)

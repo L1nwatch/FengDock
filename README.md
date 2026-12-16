@@ -119,7 +119,13 @@ Use `list_milestones`, `create_milestone`, `update_milestone`, and `delete_miles
 and their Epic, task, and Sprint links. See the [Milestone MCP contract](docs/milestone-mcp.md).
 Use `create_scrum`, `update_scrum`, and `manage_scrum_items` to manage TriggerToDo Sprints. See the
 [Scrum MCP contract](docs/scrum-mcp.md) for payloads and examples.
-Fire tools provide read access. Conclusion exposes these tools.
+Fire exposes `get_finance_overview`, `get_investments` and `get_portfolio` for reading.
+Use `record_portfolio_trade` to preview or book an already completed Stock or ETF fill
+against the CURRENT portfolio. Assign the same **Account ID** to the security and
+its settlement cash in Fire first. See the [Fire MCP contract and deployment guide](docs/portfolio-mcp.md)
+for examples, revisions, idempotency, migration and ChatGPT refresh instructions.
+
+Conclusion exposes these tools.
 
 - `list_conclusions`, `search_conclusions`, `get_conclusion`
 - `create_conclusion`, `update_conclusion`
@@ -142,7 +148,7 @@ GitHub Actions secret; `MCP_PUBLIC_URL` and `MCP_AUTH_USERNAME` can be repositor
 - `MCP_AUTH_PASSWORD` – required secret; when empty, authorization is disabled
 
 In ChatGPT, enable Developer mode, create an app using `https://watch0.top/mcp`, and select OAuth.
-Reauthorize read-only connections to grant `fengdock:write` before calling Todo, Milestone, Scrum, or Conclusion write tools.
+Reauthorize read-only connections to grant `fengdock:write` before calling Todo, Milestone, Scrum, Fire Portfolio, or Conclusion write tools.
 
 ## Useful Commands
 

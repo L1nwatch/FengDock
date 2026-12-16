@@ -19,12 +19,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Update submodules to latest remote commits
+      - name: Load submodules and pin the Fire API version
         run: |
           set -euo pipefail
           git submodule sync --recursive
           # Use the branch configured in .gitmodules for each public submodule.
           git submodule update --init --remote --recursive
+          # MCP imports Fire's trade contract directly. Build the same commit as the VPS.
+          git submodule update --init --checkout vendor/fire
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -110,6 +112,9 @@ jobs:
           npm test
           VITE_API_BASE=/fire npm run build -- --base=/fire/
 
+      - name: Test Fire browser and MCP round trip
+        run: uv run python -m pytest tests/test_portfolio_mcp.py -m e2e
+
       - name: Set up Node (Conclusion frontend)
         uses: actions/setup-node@v4
         with:
@@ -174,6 +179,20 @@ jobs:
               exit 1
             fi
             cd ${{ secrets.DEPLOY_PATH }}
+            if docker compose exec -T backend test -f /app/vendor/fire/data/fire.sqlite3; then
+              docker compose exec -T backend python - <<'PYTHON'
+            import sqlite3
+            from contextlib import closing
+            from pathlib import Path
+            path = Path("/app/vendor/fire/data/fire.sqlite3")
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as source:
+                if not source.execute("SELECT 1 FROM sqlite_master WHERE name='portfolio_version'").fetchone():
+                    backup = path.with_name("fire-before-portfolio-${{ github.sha }}.sqlite3")
+                    with closing(sqlite3.connect(backup)) as destination:
+                        source.backup(destination)
+                    print("Created Fire database backup", backup.name)
+            PYTHON
+            fi
             if docker compose exec -T backend test -f /app/vendor/conclusion/data/conclusion.sqlite3; then
               BACKUP="conclusion-before-${{ github.sha }}-$(date -u +%Y%m%d-%H%M%S).sqlite3"
               docker compose exec -T -e BACKUP="$BACKUP" backend python -c \
