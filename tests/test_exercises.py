@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timezone
 
 import pytest
@@ -70,6 +71,91 @@ def exercise_page():
         page.clock.install(time=datetime(2026, 2, 1, 12, tzinfo=timezone.utc))
         yield page
         browser.close()
+
+
+@pytest.mark.e2e
+def test_restored_home_updates_without_repeating_todays_workout(exercise_page):
+    page = exercise_page
+    page.clock.set_system_time(datetime(2026, 12, 18, 15, 13, tzinfo=timezone.utc))
+    page.add_init_script("""(() => {
+        const key = "fengdock.exercises.v1";
+        if (localStorage.getItem(key)) return;
+        const session = (day, ids) => {
+            const timestamp = day + "T13:56:00.000Z";
+            return {id: day, timestamp, records: ids.map(id => ({
+                id: id + day, exercise_id: id, timestamp, day, attempted: true, completed: true,
+                feedback: "+", epoch: 0, eligible: true, prescribed_dose: {slot: 0},
+            }))};
+        };
+        localStorage.setItem(key, JSON.stringify({
+            version: 7, voiceEnabled: false,
+            lastRehabReceipt: {day: "2026-12-18", daily_status: "completed"},
+            sessions: [
+                session("2026-12-18", ["wall_slide","glute_bridge","supine_march","serratus_punch",
+                    "seated_cat_cow","shoulder_rolls","band_curl"]),
+                session("2026-12-14", ["band_triceps_pushdown"]),
+                session("2026-12-11", ["band_curl"]),
+            ],
+            exercises: {band_curl: {level: 3, reps: 10}, band_triceps_pushdown: {level: 1}},
+        }));
+    })();""")
+    url = "http://localhost/exercises/"
+    html = client.get("/exercises/").text
+    version = re.search(r'/static/exercises/app\.js\?v=(\d+)', html)[1]
+    stale = html.replace(f"app.js?v={version}", "app.js?v=1")
+    page.route(url, lambda route: route.fulfill(body=stale, content_type="text/html"), times=1)
+    page.goto(url)
+    expect(page.locator("#start-button")).to_be_disabled()
+    before = page.evaluate('localStorage.getItem("fengdock.exercises.v1")')
+    page.evaluate('document.dispatchEvent(new Event("visibilitychange"))')
+    page.wait_for_url(f"{url}?v={version}", timeout=5000)
+    expect(page.locator("#start-button")).to_be_disabled()
+    expect(page.locator("#daily-sync")).to_contain_text("Daily 已勾选")
+    expect(page.locator("#plan-list")).not_to_contain_text("恢复")
+    curl = page.locator('[data-exercise="band_curl"]')
+    pushdown = page.locator('[data-exercise="band_triceps_pushdown"]')
+    expect(curl).to_contain_text("12月21日 08:56")
+    expect(curl).to_contain_text("进阶进度 2 / 3")
+    expect(pushdown).to_contain_text("进阶进度 1 / 3")
+    expect(pushdown).to_contain_text("顺延")
+    assert page.evaluate('localStorage.getItem("fengdock.exercises.v1")') == before
+    page.clock.set_system_time(datetime(2026, 12, 19, 15, tzinfo=timezone.utc))
+    page.evaluate('window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted:true}))')
+    page.evaluate('document.dispatchEvent(new Event("visibilitychange"))')
+    expect(pushdown).to_contain_text("已加入今日训练")
+    expect(curl).to_have_attribute("data-due", "false")
+
+
+@pytest.mark.e2e
+def test_pending_update_cannot_interrupt_training_or_feedback(exercise_page):
+    page = exercise_page
+    page.goto("http://localhost/exercises/")
+    page.locator("#voice-toggle").click()
+    page.evaluate("""() => {
+        const original = window.fetch;
+        window.checks = 0;
+        window.fetch = (url, options) => {
+            if (url !== "/exercises/") return original(url, options);
+            window.checks++;
+            return new Promise(resolve => {
+                window.releaseCheck = () => resolve(new Response(
+                    '<script type="module" src="/static/exercises/app.js?v=99999"></script>'
+                ));
+            });
+        };
+        window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted:true}));
+    }""")
+    assert page.evaluate("window.checks") == 1
+    page.locator("#start-button").click()
+    page.evaluate("""() => {
+        window.releaseCheck();
+        document.dispatchEvent(new Event("visibilitychange"));
+    }""")
+    page.locator("#complete-exercise").click()
+    page.evaluate('window.dispatchEvent(new Event("online"))')
+    expect(page.locator("#feedback-view")).to_be_visible()
+    assert page.evaluate("window.checks") == 1
+    assert page.url == "http://localhost/exercises/"
 
 
 @pytest.mark.e2e

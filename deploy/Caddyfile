@@ -144,6 +144,7 @@ http://vultr.tailde302.ts.net {
     }
 
     handle_path /exercises/* {
+        header Cache-Control "private, no-store"
         root * /srv/www/exercises
         try_files {path} {path}/index.html /index.html
         file_server
@@ -154,6 +155,8 @@ http://vultr.tailde302.ts.net {
     }
 
     handle /static/* {
+        @exerciseScripts path /static/exercises/*.js /static/exercises/*.mjs
+        header @exerciseScripts Cache-Control "private, no-cache, must-revalidate"
         reverse_proxy backend:8000
     }
 

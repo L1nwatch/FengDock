@@ -630,6 +630,38 @@ function showView(name) {
   window.scrollTo({ top: 0, behavior: "instant" });
 }
 
+// A restored mobile tab can keep the previous JS alive even after the server has updated.
+const release = Number(new URL(import.meta.url).searchParams.get("v"));
+let checkingRelease = false;
+
+function idleHome() {
+  return !document.hidden && !views.home.hidden && !workout && !elements.historyDialog.open;
+}
+
+async function checkForUpdate() {
+  if (checkingRelease || !idleHome()) return;
+  checkingRelease = true;
+  try {
+    const response = await fetch("/exercises/", {
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) return;
+    const page = new DOMParser().parseFromString(await response.text(), "text/html");
+    const src = page.querySelector('script[src^="/static/exercises/app.js?"]')?.getAttribute("src");
+    if (!src) return;
+    const latest = Number(new URL(src, location.origin).searchParams.get("v"));
+    const target = new URL(location.href);
+    if (!Number.isSafeInteger(latest) || latest <= release
+        || target.searchParams.get("v") === String(latest) || !idleHome()) return;
+    target.searchParams.set("v", String(latest));
+    location.replace(target.href);
+  } catch {
+    // Keep the local plan usable when offline or when Access needs a new login.
+  } finally {
+    checkingRelease = false;
+  }
+}
+
 async function toggleVoice() {
   if (!store.voiceEnabled) guideAudio.unlock({ reset: true });
   try {
@@ -782,12 +814,15 @@ document.addEventListener("visibilitychange", () => {
   if (store.voiceEnabled) guideAudio.recover();
   if (workout && !views.workout.hidden && !wakeLock) requestWakeLock();
   if (!views.home.hidden && refreshStore()) renderHome();
+  checkForUpdate();
   flushRehab();
 });
 window.addEventListener("online", flushRehab);
-for (const event of ["focus", "pageshow"]) {
-  window.addEventListener(event, () => {
+window.addEventListener("online", checkForUpdate);
+for (const type of ["focus", "pageshow"]) {
+  window.addEventListener(type, (event) => {
     if (store.voiceEnabled) guideAudio.recover();
+    if (event.persisted) checkForUpdate();
   });
 }
 document.addEventListener("pointerdown", () => {
