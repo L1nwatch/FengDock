@@ -90,10 +90,13 @@ def test_mobile_exercise_feedback_has_two_options_and_no_followup(exercise_page)
     expect(page.locator('[value="-"]')).to_contain_text("不合适")
     page.locator('[value="-"]').click()
     page.locator("#done-button").click()
-    expect(bridge).to_contain_text("已暂停")
+    expect(bridge).not_to_contain_text("已暂停")
+    expect(bridge).to_have_attribute("data-due", "false")
 
     page.clock.set_system_time(datetime(2026, 2, 2, 12, tzinfo=timezone.utc))
     page.reload()
+    expect(bridge).to_have_attribute("data-due", "true")
+    expect(bridge.get_by_role("button", name="开始引导")).to_be_visible()
     expect(page.locator("#home-view")).not_to_contain_text("恢复确认")
     expect(page.locator("#home-view")).not_to_contain_text("症状加重")
     expect(page.locator("#home-view")).not_to_contain_text("上臂围度")
@@ -172,7 +175,7 @@ def test_archived_exercise_is_migrated_and_visible_in_history(exercise_page):
     expect(history).to_contain_text("保持 45 秒")
     expect(history).to_contain_text("没问题")
     page.wait_for_function(
-        """() => JSON.parse(localStorage.getItem("fengdock.exercises.v1")).version === 7"""
+        """() => JSON.parse(localStorage.getItem("fengdock.exercises.v1")).version === 8"""
     )
 
 
@@ -452,40 +455,62 @@ def test_triceps_is_automatic_and_staggers_muscles_with_exact_guide(exercise_pag
     expect(page.locator("#feedback-choices button")).to_have_count(2)
     page.locator('[value="+"]').click()
     page.locator("#done-button").click()
-    expect(triceps).to_contain_text("等待确认上次训练后的肩部恢复")
-    expect(triceps.get_by_role("button", name="恢复无加重")).to_have_count(0)
+    expect(triceps).to_contain_text("进阶进度 1 / 3")
+    expect(triceps).to_contain_text("下次")
     page.clock.set_system_time(datetime(2026, 2, 3, 12, tzinfo=timezone.utc))
     page.reload()
-    triceps.get_by_role("button", name="恢复无加重").click()
-    expect(triceps).not_to_contain_text("等待确认")
+    expect(triceps).to_have_attribute("data-due", "false")
+    expect(triceps.locator("button")).to_have_count(0)
+    expect(page.locator("#start-button")).to_contain_text("6 个动作")
     page.locator("#history-button").click()
-    expect(page.locator("#history-content")).to_contain_text("次日恢复无加重")
+    expect(page.locator("#history-content")).not_to_contain_text("待确认")
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
     assert errors == []
 
 
 @pytest.mark.e2e
-def test_triceps_readiness_can_keep_l1_after_three_recovered_positives(exercise_page):
+def test_v7_pending_recovery_and_feedback_pauses_no_longer_block_training(exercise_page):
     page = exercise_page
+    dialogs = []
+
+    def dismiss_dialog(dialog):
+        dialogs.append(dialog.message)
+        dialog.dismiss()
+
+    page.on("dialog", dismiss_dialog)
+    page.add_init_script("""(() => {
+        const key = "fengdock.exercises.v1";
+        if (localStorage.getItem(key)) return;
+        const sessions = ["2026-01-23", "2026-01-26"].map((day, slot) => {
+            const timestamp = day + "T12:00:00.000Z";
+            return {id: day, timestamp, records: [{
+                id: day, timestamp, day, exercise_id: "band_triceps_pushdown",
+                completed: true, attempted: true, intervalMet: true, eligible: true, feedback: "+", epoch: 0,
+                level: 1, prescribed_dose: {level: 1, sets: 1, reps: 8, weeklySets: 2, daysPerWeek: 2, slot}
+            }]};
+        });
+        localStorage.setItem(key, JSON.stringify({
+            version: 7, voiceEnabled: false, sessions,
+            exercises: {
+                glute_bridge: {status: "paused", level: 3, reps: 12, lastChange: {type: "paused"}},
+                band_triceps_pushdown: {positiveStreak: 2}
+            }
+        }));
+    })();""")
     page.goto("http://localhost/exercises/")
+    bridge = page.locator('[data-exercise="glute_bridge"]')
     triceps = page.locator('[data-exercise="band_triceps_pushdown"]')
-    for index, (curl_day, training_day, recovery_day) in enumerate([(1, 2, 3), (4, 5, 6), (8, 9, 10), (11, 12, 13)]):
-        page.clock.set_system_time(datetime(2026, 2, curl_day, 12, 10 * (index + 1), tzinfo=timezone.utc))
-        page.reload()
-        finish_daily_muscle(page, "坐姿弹力带弯举")
-        page.clock.set_system_time(datetime(2026, 2, training_day, 12, 10 * (index + 1), tzinfo=timezone.utc))
-        page.reload()
-        finish_daily_muscle(page, "坐姿单臂弹力带下压")
-        expect(triceps.locator(".level-chip")).to_have_text("L1")
-        page.clock.set_system_time(datetime(2026, 2, recovery_day, 12, tzinfo=timezone.utc))
-        page.reload()
-        if training_day == 9:
-            page.once("dialog", lambda dialog: dialog.dismiss())
-        elif training_day == 12:
-            page.once("dialog", lambda dialog: dialog.accept())
-        triceps.get_by_role("button", name="恢复无加重").click()
-        expect(triceps.get_by_role("button", name="恢复无加重")).to_have_count(0)
-        expect(triceps.locator(".level-chip")).to_have_text("L2" if training_day == 12 else "L1")
+    expect(bridge).to_have_attribute("data-due", "true")
+    expect(bridge.locator(".level-chip")).to_have_text("L3")
+    expect(bridge).not_to_contain_text("暂停")
+    expect(triceps).to_have_attribute("data-due", "true")
+    expect(triceps).to_contain_text("进阶进度 2 / 3")
+    expect(triceps.locator("button")).to_have_count(0)
+    expect(page.locator("#plan-list")).not_to_contain_text("恢复")
+    page.reload()
+    finish_daily_muscle(page, "坐姿单臂弹力带下压")
+    expect(triceps.locator(".level-chip")).to_have_text("L2")
+    assert not dialogs
     expect(triceps).to_contain_text("每侧 2 组 × 8 次")
     page.locator("#history-button").click()
     page.get_by_role("button", name="撤销反馈").first.click()
@@ -550,7 +575,7 @@ def test_v6_disabled_exercises_migrate_into_automatic_schedule(exercise_page):
     page.reload()
     expect(triceps).to_have_attribute("data-due", "true")
     expect(triceps.locator("button")).to_have_count(0)
-    assert page.evaluate('JSON.parse(localStorage.getItem("fengdock.exercises.v1")).version') == 7
+    assert page.evaluate('JSON.parse(localStorage.getItem("fengdock.exercises.v1")).version') == 8
     assert page.evaluate('!("enabled" in JSON.parse(localStorage.getItem("fengdock.exercises.v1")).exercises.band_triceps_pushdown)')
 
 

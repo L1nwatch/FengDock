@@ -1,7 +1,7 @@
-import { ARCHIVED_EXERCISES, EXERCISES, GROUPS } from "./config.mjs?v=10";
+import { ARCHIVED_EXERCISES, EXERCISES, GROUPS } from "./config.mjs?v=12";
 
 export const STORAGE_KEY = "fengdock.exercises.v1";
-const STORAGE_VERSION = 7;
+const STORAGE_VERSION = 8;
 const HOUR = 3_600_000;
 const EXERCISE_BY_ID = Object.fromEntries(EXERCISES.map((exercise) => [exercise.id, exercise]));
 export const FEEDBACK_LABELS = { "+": "+ 合适", "0": "0 合适", "-": "− 不合适", good: "没问题", bad: "不舒服" };
@@ -27,10 +27,10 @@ function automaticState(state) {
   const next = { ...state };
   delete next.enabled;
   delete next.activationConfirmation;
-  if (next.lastChange?.type === "manualPause") {
-    next.status = next.lastChange.before?.status === "maintenance" ? "maintenance" : "active";
+  if (next.status === "paused") {
+    next.status = next.lastChange?.before?.status === "maintenance" ? "maintenance" : "active";
   }
-  if (["enabled", "manualPause"].includes(next.lastChange?.type)) {
+  if (["enabled", "manualPause", "paused", "resumed"].includes(next.lastChange?.type)) {
     next.lastChange = null;
     next.progressionType = null;
   }
@@ -129,12 +129,11 @@ function independentSchedule(store, exercise, now) {
     next = addDays(last.timestamp, 1);
     next.setHours(0, 0, 0, 0);
   }
-  const awaitingRecovery = pendingRecovery(store, exercise.id);
-  const due = state.status !== "paused" && !awaitingRecovery && +next <= +new Date(now);
+  const due = +next <= +new Date(now);
   const dose = Object.fromEntries(Object.keys(exercise.initial).map((field) => [field, state[field]]));
   if (state.weeklySets != null) dose.sets = setsForSlot(state, slot);
   return {
-    due, next, awaitingRecovery, intervalMet: !last || +new Date(now) - Date.parse(last.timestamp) >= interval,
+    due, next, intervalMet: !last || +new Date(now) - Date.parse(last.timestamp) >= interval,
     dose: { ...dose, level: state.level, version: state.version, slot, scheduledDay: dayKey(now), resistanceNote: state.resistanceNote },
   };
 }
@@ -160,30 +159,6 @@ export function schedule(store, exercise, now) {
   const next = addDays(now, 1);
   next.setHours(0, 0, 0, 0);
   return { ...plan, due: false, next, deferred: true };
-}
-
-export function pendingRecovery(store, exerciseId) {
-  if (!EXERCISE_BY_ID[exerciseId]?.recoveryRequired) return null;
-  const record = latestAttempt(store, exerciseId);
-  return record && !record.recovery ? record : null;
-}
-
-export function recoveryAvailable(record, now) {
-  return (record.day ?? dayKey(record.timestamp)) < dayKey(now);
-}
-
-export function confirmRecovery(store, exerciseId, recordId, confirmation, now) {
-  const exercise = EXERCISE_BY_ID[exerciseId];
-  const record = pendingRecovery(store, exerciseId);
-  if (record?.id !== recordId || !["ok", "worse"].includes(confirmation?.outcome)) {
-    throw new Error("请查看该动作最新的待确认恢复记录。");
-  }
-  if (confirmation.outcome === "ok" && !recoveryAvailable(record, now)) {
-    throw new Error("请在次日确认肩部恢复情况。");
-  }
-  record.recovery = { ...confirmation, timestamp: now.toISOString() };
-  if (confirmation.outcome === "worse") return pause(store, exercise, now);
-  return progress(store, exercise, now);
 }
 
 function resetStreak(state) {
@@ -251,20 +226,14 @@ export function eligibleStreak(store, exerciseId) {
     !record.voidedAt && record.epoch === state.epoch && record.completed
     && record.feedback === "+" && !record.prescribed_dose.trial,
   );
-  const firstIneligible = recent.findIndex((record) => !record.eligible || record.recovery?.outcome === "worse");
+  const firstIneligible = recent.findIndex((record) => !record.eligible);
   return firstIneligible < 0 ? recent.length : firstIneligible;
 }
 
 function progress(store, exercise, now) {
   const state = store.exercises[exercise.id];
   const target = GROUPS[exercise.group].positiveTarget;
-  if (state.status === "paused" || eligibleStreak(store, exercise.id) < target) return null;
-  if (exercise.recoveryRequired) {
-    const recent = recordsFor(store, exercise.id)
-      .filter((record) => !record.voidedAt && record.epoch === state.epoch && record.eligible).slice(0, target);
-    if (recent.length < target || recent.some((record) => record.recovery?.outcome !== "ok")) return null;
-    if (state.weeklySets === exercise.initial.weeklySets && !recent[0].recovery.readyToProgress) return null;
-  }
+  if (eligibleStreak(store, exercise.id) < target) return null;
 
   const candidate = nextParameter(exercise, state);
   if (candidate) return advanceParameter(store, exercise, ...candidate, now);
@@ -275,14 +244,6 @@ function progress(store, exercise, now) {
     return maintain(store, exercise, now, true);
   }
   return maintain(store, exercise, now, false);
-}
-
-function pause(store, exercise, now) {
-  const state = store.exercises[exercise.id];
-  const before = { ...state };
-  state.status = "paused";
-  resetStreak(state);
-  return recordChange(store, exercise, before, "paused", now);
 }
 
 export function saveTraining(store, exerciseId, input, now) {
@@ -316,7 +277,6 @@ function applyFeedback(store, exercise, record, now) {
   const id = exercise.id;
   const state = store.exercises[id];
   store.undo[id] = { recordId: record.id, before: { ...state } };
-  if (record.feedback === "-") return pause(store, exercise, now);
   if (record.feedback === "+") {
     if (record.completed && !record.prescribed_dose.trial) state.positiveStreak += 1;
     return record.eligible ? progress(store, exercise, now) : null;
@@ -335,11 +295,6 @@ export function undoFeedback(store, exerciseId, recordId, now) {
   record.voidedAt = now.toISOString();
   const fields = Object.keys(exercise.initial).filter((field) => before[field] !== undo.before[field]);
   store.exercises[exerciseId] = { ...undo.before, version: before.version };
-  // Recovery is a separate observation; undoing a rating cannot erase a worsened recovery.
-  if (record.recovery?.outcome === "worse") {
-    store.exercises[exerciseId].status = "paused";
-    resetStreak(store.exercises[exerciseId]);
-  }
   delete store.undo[exerciseId];
   const change = recordChange(store, exercise, before, "undo", now, fields);
   record.undoVersion = change.after.version;
@@ -371,20 +326,9 @@ export function replaceFeedback(store, exerciseId, recordId, feedback, now) {
   return applyFeedback(store, exercise, record, now);
 }
 
-export function resumeExercise(store, exerciseId, now) {
-  const exercise = EXERCISE_BY_ID[exerciseId];
-  const state = store.exercises[exerciseId];
-  if (state.status !== "paused") return null;
-  const before = { ...state };
-  state.status = "active";
-  delete store.undo[exerciseId];
-  return recordChange(store, exercise, before, "resumed", now);
-}
-
 export function updateResistance(store, note, now) {
   const exercise = EXERCISE_BY_ID.band_curl;
   const state = store.exercises[exercise.id];
-  if (state.status === "paused") throw new Error("动作已暂停。");
   if (!state.resistanceReady) throw new Error("请先完成进阶所需的训练。");
   if (note && note === state.resistanceNote) throw new Error("请描述可复现的更高阻力设置。");
   delete store.undo[exercise.id];
